@@ -3,56 +3,56 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
 ---
 
 <DashboardLayout title="Datasets" activeNav="datasets">
-  <div class="max-w-7xl mx-auto space-y-6">
+  <div class="max-w-7xl mx-auto space-y-5 sm:space-y-6">
     <!-- Header -->
-    <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 pb-4 border-b border-[#262938]">
+    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 pb-4 border-b border-[#262938]">
       <div>
-        <h1 class="text-xl font-bold text-white">Extracted Facebook Posts Dataset</h1>
-        <p class="text-sm text-gray-400 mt-1">Live data view of scraped group records saved in PocketBase (:8092).</p>
+        <h1 class="text-lg sm:text-xl font-bold text-white">Extracted Facebook Posts Dataset</h1>
+        <p class="text-xs sm:text-sm text-gray-400 mt-0.5">Live data view of scraped group records saved in PocketBase (:8092).</p>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto shrink-0 flex-wrap sm:flex-nowrap">
         <!-- Export buttons -->
         <a
           id="export-csv-btn"
           href="http://127.0.0.1:4000/api/datasets/export?format=csv"
           download
-          class="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-200 text-xs font-semibold border border-[#2e3347] transition shadow-sm"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-200 text-xs font-semibold border border-[#2e3347] transition shadow-sm"
         >
           <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i>
-          Export CSV
+          <span>Export CSV</span>
         </a>
 
         <a
           id="export-json-btn"
           href="http://127.0.0.1:4000/api/datasets/export?format=json"
           download
-          class="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-200 text-xs font-semibold border border-[#2e3347] transition shadow-sm"
+          class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3 sm:px-3.5 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-200 text-xs font-semibold border border-[#2e3347] transition shadow-sm"
         >
           <i data-lucide="file-code" class="w-4 h-4 text-blue-400"></i>
-          Export JSON
+          <span>Export JSON</span>
         </a>
       </div>
     </div>
 
     <!-- Filters & Search Toolbar -->
-    <div class="flex flex-col md:flex-row items-center justify-between gap-4 bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-[#1b1e2b] p-3 sm:p-4 rounded-xl border border-[#262938]">
       <div class="flex-1 w-full relative">
         <input
           type="text"
           id="search-input"
-          placeholder="Search by post text, author name, or group name..."
-          class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg pl-10 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#FF7629] transition"
+          placeholder="Search post text, author, or group..."
+          class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg pl-9 sm:pl-10 pr-4 py-2 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-[#FF7629] transition"
         />
-        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-500">
+        <div class="absolute inset-y-0 left-0 pl-3 sm:pl-3.5 flex items-center pointer-events-none text-gray-500">
           <i data-lucide="search" class="w-3.5 h-3.5"></i>
         </div>
       </div>
 
-      <div class="flex items-center gap-3 w-full md:w-auto">
-        <span class="text-xs text-gray-400 shrink-0 font-medium" id="filter-run-badge"></span>
+      <div class="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto shrink-0">
+        <span class="text-xs text-gray-400 font-medium truncate max-w-[200px]" id="filter-run-badge"></span>
         <button
           id="clear-filter-btn"
-          class="hidden text-xs text-rose-400 hover:underline font-medium"
+          class="hidden text-xs text-rose-400 hover:underline font-medium shrink-0"
         >
           Clear Run Filter
         </button>
@@ -62,16 +62,16 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
     <!-- Data Table -->
     <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-hidden">
       <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
+        <table class="w-full text-left text-xs min-w-[760px]">
           <thead class="bg-[#161822] text-gray-400 uppercase tracking-wider font-semibold border-b border-[#262938]">
             <tr>
-              <th class="py-3.5 px-4">Author</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Author</th>
               <th class="py-3.5 px-4 w-1/3">Post Description</th>
-              <th class="py-3.5 px-4">Group</th>
-              <th class="py-3.5 px-4">Post ID</th>
-              <th class="py-3.5 px-4">Images</th>
-              <th class="py-3.5 px-4">Posted Date</th>
-              <th class="py-3.5 px-4 text-right">Action</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Group</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Post ID</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Images</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Posted Date</th>
+              <th class="py-3.5 px-4 text-right whitespace-nowrap">Action</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-[#262938] text-gray-300" id="dataset-table-body">
@@ -83,8 +83,8 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
       </div>
 
       <!-- Pagination Footer -->
-      <div class="p-4 border-t border-[#262938] bg-[#161822] flex items-center justify-between text-xs text-gray-400">
-        <span id="pagination-info">Showing 0 of 0 records</span>
+      <div class="p-3 sm:p-4 border-t border-[#262938] bg-[#161822] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-400">
+        <span id="pagination-info" class="text-center sm:text-left">Showing 0 of 0 records</span>
         <div class="flex items-center gap-2">
           <button
             id="prev-page-btn"
@@ -93,7 +93,7 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
           >
             Previous
           </button>
-          <span class="font-mono text-gray-300" id="current-page-num">1</span>
+          <span class="font-mono text-gray-300 px-2" id="current-page-num">1</span>
           <button
             id="next-page-btn"
             disabled
@@ -107,49 +107,51 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
   </div>
 
   <!-- Post Detail Modal -->
-  <div id="post-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-[#1b1e2b] border border-[#2d3143] rounded-xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl">
-      <div class="p-4 border-b border-[#262938] flex items-center justify-between">
+  <div id="post-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-[#1b1e2b] border border-[#2d3143] rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="p-3.5 sm:p-4 border-b border-[#262938] flex items-center justify-between shrink-0">
         <div class="flex items-center gap-2">
           <i data-lucide="file-text" class="w-4 h-4 text-[#FF7629]"></i>
           <h3 class="text-sm font-semibold text-white">Post Details</h3>
         </div>
-        <button id="close-modal-btn" class="p-1 rounded text-gray-400 hover:text-white">
+        <button id="close-modal-btn" class="p-1 rounded text-gray-400 hover:text-white transition">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <div class="p-6 space-y-4 overflow-y-auto text-xs text-gray-300">
+      <div class="p-4 sm:p-6 space-y-4 overflow-y-auto text-xs text-gray-300">
         <div>
-          <label class="text-gray-500 font-semibold block uppercase">Author</label>
-          <div class="text-sm font-medium text-white mt-1" id="modal-author">-</div>
+          <label class="text-gray-500 font-semibold block uppercase text-[11px]">Author</label>
+          <div class="text-sm font-medium text-white mt-1 break-words" id="modal-author">-</div>
         </div>
         <div>
-          <label class="text-gray-500 font-semibold block uppercase">Post Body Description</label>
-          <div class="mt-1 p-3 bg-[#12141c] rounded-lg font-sans text-xs text-gray-200 whitespace-pre-wrap max-h-60 overflow-y-auto border border-[#262938]" id="modal-body">-</div>
+          <label class="text-gray-500 font-semibold block uppercase text-[11px]">Post Body Description</label>
+          <div class="mt-1 p-3 bg-[#12141c] rounded-lg font-sans text-xs text-gray-200 whitespace-pre-wrap max-h-56 sm:max-h-60 overflow-y-auto border border-[#262938] break-words" id="modal-body">-</div>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
           <div>
-            <label class="text-gray-500 font-semibold block uppercase">Facebook Post ID</label>
-            <div class="font-mono text-gray-300 mt-1" id="modal-post-id">-</div>
+            <label class="text-gray-500 font-semibold block uppercase text-[11px]">Facebook Post ID</label>
+            <div class="font-mono text-gray-300 mt-1 break-all" id="modal-post-id">-</div>
           </div>
           <div>
-            <label class="text-gray-500 font-semibold block uppercase">Posted At</label>
+            <label class="text-gray-500 font-semibold block uppercase text-[11px]">Posted At</label>
             <div class="font-mono text-gray-300 mt-1" id="modal-posted-at">-</div>
           </div>
         </div>
         <div>
-          <label class="text-gray-500 font-semibold block uppercase">Original Permalink</label>
-          <div class="mt-1 flex items-center gap-2">
-            <input type="text" id="modal-permalink" readonly class="flex-1 bg-[#12141c] border border-[#262938] rounded px-3 py-1.5 font-mono text-xs text-gray-300 select-all" />
-            <button id="copy-url-btn" class="px-3 py-1.5 rounded bg-[#252838] hover:bg-[#2f3346] text-white text-xs font-semibold">Copy</button>
-            <a id="open-fb-link" href="#" target="_blank" class="px-3 py-1.5 rounded bg-[#FF7629] text-white text-xs font-semibold flex items-center gap-1">
-              Open <i data-lucide="external-link" class="w-3 h-3"></i>
-            </a>
+          <label class="text-gray-500 font-semibold block uppercase text-[11px]">Original Permalink</label>
+          <div class="mt-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input type="text" id="modal-permalink" readonly class="flex-1 bg-[#12141c] border border-[#262938] rounded px-3 py-1.5 font-mono text-xs text-gray-300 select-all truncate" />
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="copy-url-btn" class="flex-1 sm:flex-none px-3 py-1.5 rounded bg-[#252838] hover:bg-[#2f3346] text-white text-xs font-semibold text-center transition">Copy</button>
+              <a id="open-fb-link" href="#" target="_blank" class="flex-1 sm:flex-none px-3 py-1.5 rounded bg-[#FF7629] hover:bg-[#e66319] text-white text-xs font-semibold flex items-center justify-center gap-1 transition">
+                <span>Open</span> <i data-lucide="external-link" class="w-3 h-3"></i>
+              </a>
+            </div>
           </div>
         </div>
         <div>
-          <label class="text-gray-500 font-semibold block uppercase">Extracted Images (<span id="modal-img-count">0</span>)</label>
+          <label class="text-gray-500 font-semibold block uppercase text-[11px]">Extracted Images (<span id="modal-img-count">0</span>)</label>
           <div class="mt-2 flex flex-wrap gap-2 max-h-40 overflow-y-auto p-2 bg-[#12141c] rounded border border-[#262938]" id="modal-images"></div>
         </div>
       </div>

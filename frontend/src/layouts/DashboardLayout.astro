@@ -18,26 +18,36 @@ const { title = "Facebook Group Scraper Platform", activeNav = "overview" } = As
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
   </head>
-  <body class="bg-[#11131a] text-gray-200 font-['Inter',sans-serif] min-h-screen flex antialiased">
-    <!-- Sidebar -->
-    <aside class="w-64 bg-[#181a24] border-r border-[#262938] flex flex-col justify-between shrink-0 h-screen sticky top-0">
-      <div>
+  <body class="bg-[#11131a] text-gray-200 font-['Inter',sans-serif] min-h-screen flex flex-col md:flex-row antialiased overflow-x-hidden selection:bg-[#FF7629]/30 selection:text-white">
+
+    <!-- Mobile Backdrop -->
+    <div id="mobile-drawer-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-40 hidden md:hidden transition-opacity opacity-0 duration-300"></div>
+
+    <!-- Sidebar / Navigation Drawer -->
+    <aside id="sidebar-drawer" class="fixed inset-y-0 left-0 w-72 sm:w-80 md:w-64 bg-[#181a24] border-r border-[#262938] flex flex-col justify-between shrink-0 h-screen z-50 transform -translate-x-full md:translate-x-0 md:static transition-transform duration-300 ease-in-out shadow-2xl md:shadow-none">
+      <div class="flex flex-col h-full overflow-y-auto">
         <!-- Logo & Brand -->
-        <div class="h-16 flex items-center px-6 border-b border-[#262938] gap-3">
-          <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#FF7629] to-[#FF9E66] flex items-center justify-center font-bold text-white shadow-md shadow-[#FF7629]/20">
-            F
-          </div>
-          <div>
-            <h1 class="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
-              Flate Console
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono border border-emerald-500/20">v2.0</span>
-            </h1>
-            <p class="text-xs text-gray-400">FB Scraper Cloud</p>
-          </div>
+        <div class="h-16 flex items-center justify-between px-5 sm:px-6 border-b border-[#262938] shrink-0">
+          <a href="/" class="flex items-center gap-3 group">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#FF7629] to-[#FF9E66] flex items-center justify-center font-bold text-white shadow-md shadow-[#FF7629]/20 group-hover:scale-105 transition-transform">
+              F
+            </div>
+            <div>
+              <h1 class="text-sm font-semibold text-white tracking-wide flex items-center gap-2">
+                Flate Console
+                <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-mono border border-emerald-500/20">v2.0</span>
+              </h1>
+              <p class="text-[11px] text-gray-400">FB Scraper Cloud</p>
+            </div>
+          </a>
+          <!-- Close button for mobile drawer -->
+          <button id="close-drawer-btn" class="md:hidden p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#252838] transition focus:outline-none" aria-label="Close menu">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
 
         <!-- Navigation Links -->
-        <nav class="p-3 space-y-1 text-sm font-medium">
+        <nav class="p-3 space-y-1 text-sm font-medium flex-1">
           <a
             href="/"
             class={`flex items-center gap-3 px-3.5 py-2.5 rounded-lg transition-colors ${
@@ -98,65 +108,109 @@ const { title = "Facebook Group Scraper Platform", activeNav = "overview" } = As
             Settings
           </a>
         </nav>
-      </div>
 
-      <!-- System Status Footer -->
-      <div class="p-4 border-t border-[#262938]">
-        <div class="bg-[#1e202d] rounded-lg p-3 text-xs border border-[#2b2e40] space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="text-gray-400">PocketBase DB</span>
-            <span class="flex items-center gap-1.5 text-emerald-400 font-mono font-medium">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              :8092
-            </span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-gray-400">Node API Engine</span>
-            <span class="text-emerald-400 font-mono font-medium">:4000</span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-gray-400">Python Engine</span>
-            <span class="text-blue-400 font-mono font-medium">Ready</span>
+        <!-- System Status Footer -->
+        <div class="p-3 sm:p-4 border-t border-[#262938] shrink-0 mt-auto">
+          <div class="bg-[#1e202d] rounded-lg p-2.5 sm:p-3 text-xs border border-[#2b2e40] space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-gray-400">PocketBase DB</span>
+              <span class="flex items-center gap-1.5 text-emerald-400 font-mono font-medium">
+                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                :8092
+              </span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-gray-400">Node API Engine</span>
+              <span class="text-emerald-400 font-mono font-medium">:4000</span>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-gray-400">Python Engine</span>
+              <span class="text-blue-400 font-mono font-medium">Ready</span>
+            </div>
           </div>
         </div>
       </div>
     </aside>
 
     <!-- Main Content Area -->
-    <div class="flex-1 flex flex-col min-w-0">
+    <div class="flex-1 flex flex-col min-w-0 w-full min-h-screen">
       <!-- Header -->
-      <header class="h-16 border-b border-[#262938] bg-[#181a24]/80 backdrop-blur px-8 flex items-center justify-between sticky top-0 z-30">
-        <div class="flex items-center gap-3">
-          <h2 class="text-base font-semibold text-white capitalize">{activeNav}</h2>
-          <span class="text-gray-500">/</span>
-          <span class="text-xs text-gray-400">facebook-groups-scraper-v1</span>
+      <header class="h-16 border-b border-[#262938] bg-[#181a24]/90 backdrop-blur px-3 sm:px-6 md:px-8 flex items-center justify-between sticky top-0 z-30 shrink-0">
+        <!-- Left: Mobile Menu Toggle & Breadcrumbs -->
+        <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button id="open-drawer-btn" class="md:hidden p-2 rounded-lg text-gray-400 hover:text-white hover:bg-[#252838] transition focus:outline-none" aria-label="Open menu">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <div class="flex items-center gap-2 truncate">
+            <h2 class="text-sm sm:text-base font-semibold text-white capitalize truncate">{activeNav}</h2>
+            <span class="text-gray-500 hidden sm:inline">/</span>
+            <span class="text-xs text-gray-400 truncate hidden sm:inline">facebook-groups-scraper</span>
+          </div>
         </div>
-        <div class="flex items-center gap-4">
+
+        <!-- Right: Actions -->
+        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
           <a
             href="/actors"
-            class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md bg-[#FF7629] text-white text-xs font-semibold hover:bg-[#f0681b] transition shadow-md shadow-[#FF7629]/20"
+            class="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-md bg-[#FF7629] text-white text-xs font-semibold hover:bg-[#f0681b] transition shadow-md shadow-[#FF7629]/20"
           >
             <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
-            Run Actor
+            <span class="hidden xs:inline sm:inline">Run Actor</span>
+            <span class="inline xs:hidden sm:hidden">Run</span>
           </a>
           <a
             href="http://127.0.0.1:8092/_/"
             target="_blank"
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#222534] text-gray-300 text-xs font-medium hover:bg-[#2b2f42] border border-[#2e3347] transition"
+            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#222534] text-gray-300 text-xs font-medium hover:bg-[#2b2f42] border border-[#2e3347] transition"
           >
             <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-            PocketBase Admin
+            PocketBase
           </a>
         </div>
       </header>
 
       <!-- Page Body -->
-      <main class="flex-1 p-8 overflow-y-auto">
+      <main class="flex-1 p-3.5 sm:p-6 md:p-8 overflow-y-auto w-full">
         <slot />
       </main>
     </div>
 
     <script>
+      // Drawer Toggle Logic
+      const openBtn = document.getElementById("open-drawer-btn");
+      const closeBtn = document.getElementById("close-drawer-btn");
+      const drawer = document.getElementById("sidebar-drawer");
+      const backdrop = document.getElementById("mobile-drawer-backdrop");
+
+      function openDrawer() {
+        drawer?.classList.remove("-translate-x-full");
+        backdrop?.classList.remove("hidden");
+        requestAnimationFrame(() => {
+          backdrop?.classList.remove("opacity-0");
+        });
+        document.body.style.overflow = "hidden";
+      }
+
+      function closeDrawer() {
+        drawer?.classList.add("-translate-x-full");
+        backdrop?.classList.add("opacity-0");
+        setTimeout(() => {
+          backdrop?.classList.add("hidden");
+        }, 300);
+        document.body.style.overflow = "";
+      }
+
+      openBtn?.addEventListener("click", openDrawer);
+      closeBtn?.addEventListener("click", closeDrawer);
+      backdrop?.addEventListener("click", closeDrawer);
+
+      // Close on resize if transitioning to desktop
+      window.addEventListener("resize", () => {
+        if (window.innerWidth >= 768) {
+          closeDrawer();
+        }
+      });
+
       // Initialize Lucide icons
       document.addEventListener("DOMContentLoaded", () => {
         // @ts-ignore
@@ -168,4 +222,3 @@ const { title = "Facebook Group Scraper Platform", activeNav = "overview" } = As
     </script>
   </body>
 </html>
-

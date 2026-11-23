@@ -5,25 +5,25 @@ import DashboardLayout from "../../layouts/DashboardLayout.astro";
 <DashboardLayout title="Runs" activeNav="runs">
   <div class="max-w-7xl mx-auto space-y-6">
     <!-- Header -->
-    <div class="flex items-center justify-between pb-4 border-b border-[#262938]">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#262938]">
       <div>
-        <h1 class="text-xl font-bold text-white">Actor Runs</h1>
-        <p class="text-sm text-gray-400 mt-1">Live monitoring and execution log of all scraping tasks.</p>
+        <h1 class="text-lg sm:text-xl font-bold text-white">Actor Runs</h1>
+        <p class="text-xs sm:text-sm text-gray-400 mt-0.5">Live monitoring and execution log of all scraping tasks.</p>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2.5 sm:gap-3 shrink-0">
         <button
           id="refresh-runs-btn"
-          class="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-300 text-xs font-semibold border border-[#2e3347] transition"
+          class="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#222534] hover:bg-[#2b2f42] text-gray-300 text-xs font-semibold border border-[#2e3347] transition"
         >
           <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-          Refresh
+          <span>Refresh</span>
         </button>
         <a
           href="/actors"
-          class="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white text-xs font-semibold transition shadow-md shadow-[#FF7629]/20"
+          class="flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white text-xs font-semibold transition shadow-md shadow-[#FF7629]/20"
         >
           <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
-          New Run
+          <span>New Run</span>
         </a>
       </div>
     </div>
@@ -31,16 +31,16 @@ import DashboardLayout from "../../layouts/DashboardLayout.astro";
     <!-- Runs Table -->
     <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-hidden">
       <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
+        <table class="w-full text-left text-xs min-w-[700px]">
           <thead class="bg-[#161822] text-gray-400 uppercase tracking-wider font-semibold border-b border-[#262938]">
             <tr>
-              <th class="py-3.5 px-4">Run ID</th>
-              <th class="py-3.5 px-4">Status</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Run ID</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Status</th>
               <th class="py-3.5 px-4">Group URL / Name</th>
-              <th class="py-3.5 px-4">Limit / Scraped</th>
-              <th class="py-3.5 px-4">Started At</th>
-              <th class="py-3.5 px-4">Duration</th>
-              <th class="py-3.5 px-4 text-right">Actions</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Limit / Scraped</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Started At</th>
+              <th class="py-3.5 px-4 whitespace-nowrap">Duration</th>
+              <th class="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-[#262938] text-gray-300" id="runs-table-body">
