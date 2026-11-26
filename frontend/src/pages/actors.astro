@@ -4,6 +4,41 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
 
 <DashboardLayout title="Actors - Facebook Groups Scraper" activeNav="actors">
   <div class="max-w-5xl mx-auto space-y-6 sm:space-y-8">
+    <!-- Multi-Actor Switcher Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <a
+        href="/actors"
+        class="p-4 rounded-xl bg-[#1b1e2b] border-2 border-[#FF7629] flex items-center gap-3.5 shadow-md shadow-[#FF7629]/10 transition"
+      >
+        <div class="w-11 h-11 rounded-lg bg-gradient-to-tr from-[#FF7629] to-[#FF9E66] flex items-center justify-center text-white shrink-0">
+          <i data-lucide="layers" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-white truncate">Facebook Groups Scraper</h2>
+            <span class="text-[10px] bg-emerald-500/10 text-emerald-400 font-mono px-1.5 py-0.5 rounded border border-emerald-500/20">Actor 1</span>
+          </div>
+          <p class="text-xs text-gray-400 truncate mt-0.5">Extract posts, authors & images from groups</p>
+        </div>
+      </a>
+
+      <a
+        href="/actors/session-manager"
+        class="p-4 rounded-xl bg-[#1b1e2b] border border-[#262938] hover:border-[#3d425c] flex items-center gap-3.5 transition"
+      >
+        <div class="w-11 h-11 rounded-lg bg-blue-500/15 text-blue-400 border border-blue-500/25 flex items-center justify-center shrink-0">
+          <i data-lucide="key-round" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-white truncate">Cookie & Session Manager</h2>
+            <span class="text-[10px] bg-blue-500/10 text-blue-400 font-mono px-1.5 py-0.5 rounded border border-blue-500/20">Actor 2</span>
+          </div>
+          <p class="text-xs text-gray-400 truncate mt-0.5">Manage authenticated Chrome profiles & cookies</p>
+        </div>
+      </a>
+    </div>
+
     <!-- Actor Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[#262938]">
       <div class="flex items-center gap-3 sm:gap-4">
@@ -101,6 +136,26 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
             <p class="text-[11px] text-gray-500">The scraper stops immediately upon reaching the exact target post count.</p>
           </div>
 
+          <!-- Account / Session Selection -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label for="account-select" class="block text-xs font-semibold uppercase tracking-wider text-gray-300">
+                Facebook Session Profile
+              </label>
+              <a href="/actors/session-manager" class="text-[11px] text-[#FF7629] hover:underline font-medium">
+                + Manage Sessions
+              </a>
+            </div>
+            <select
+              id="account-select"
+              name="accountId"
+              class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-[#FF7629] transition"
+            >
+              <option value="">Default (engine/facebook-cookies.json)</option>
+            </select>
+            <p class="text-[11px] text-gray-500">Select an authenticated Chrome profile from Actor 2 or use the default cookie file.</p>
+          </div>
+
           <!-- Buttons -->
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-4 border-t border-[#262938]">
             <button
@@ -174,6 +229,21 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
     const startBtn = document.getElementById("start-btn");
     const alertBox = document.getElementById("alert-box");
     const fillSampleBtn = document.getElementById("fill-sample-btn");
+    const accountSelect = document.getElementById("account-select") as HTMLSelectElement;
+
+    async function loadSessionAccounts() {
+      try {
+        const res = await fetch("http://127.0.0.1:4000/api/accounts");
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = (data.items || []).filter((a: any) => a.auth_status === "authenticated");
+        if (items.length > 0 && accountSelect) {
+          accountSelect.innerHTML = `<option value="">Default (engine/facebook-cookies.json)</option>` +
+            items.map((a: any) => `<option value="${a.id}">${a.label} (${a.cookie_count || 0} cookies)</option>`).join("");
+        }
+      } catch (e) {}
+    }
+    loadSessionAccounts();
 
     fillSampleBtn?.addEventListener("click", () => {
       urlInput.value = "https://www.facebook.com/groups/torontorentals";
@@ -208,7 +278,12 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
         const res = await fetch("http://127.0.0.1:4000/api/runs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ groupUrl: url, postLimit: limit })
+          body: JSON.stringify({
+            actorType: "facebook_group_scraper",
+            groupUrl: url,
+            postLimit: limit,
+            accountId: accountSelect?.value || null
+          })
         });
 
         const data = await res.json();

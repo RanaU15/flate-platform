@@ -52,11 +52,11 @@ import DashboardLayout from "../../layouts/DashboardLayout.astro";
     <!-- Metadata Cards -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
       <div class="bg-[#1b1e2b] p-3.5 sm:p-4 rounded-xl border border-[#262938]">
-        <div class="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wider font-semibold">Posts Scraped</div>
+        <div class="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wider font-semibold" id="run-stat-1-label">Posts Scraped</div>
         <div class="text-lg sm:text-xl font-bold text-white mt-1" id="run-stat-posts">0 / 0</div>
       </div>
       <div class="bg-[#1b1e2b] p-3.5 sm:p-4 rounded-xl border border-[#262938]">
-        <div class="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wider font-semibold">Duration</div>
+        <div class="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wider font-semibold" id="run-stat-2-label">Duration</div>
         <div class="text-lg sm:text-xl font-bold text-white mt-1 font-mono" id="run-stat-duration">00:00</div>
       </div>
       <div class="bg-[#1b1e2b] p-3.5 sm:p-4 rounded-xl border border-[#262938]">
@@ -67,6 +67,38 @@ import DashboardLayout from "../../layouts/DashboardLayout.astro";
         <div class="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wider font-semibold">Target Database</div>
         <div class="text-lg sm:text-xl font-bold text-emerald-400 mt-1 font-mono">Port 8092</div>
       </div>
+    </div>
+
+    <!-- Redacted Cookie Metadata Output (Actor 2: Session Manager) -->
+    <div id="session-output-card" class="hidden bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-hidden">
+      <div class="p-3 sm:p-4 bg-[#181a24] border-b border-[#262938] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <i data-lucide="key-round" class="w-4 h-4 text-blue-400"></i>
+          <span class="text-xs sm:text-sm font-semibold text-white">Redacted Cookie Metadata (Selenium JSON)</span>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20" id="session-cookie-badge">0 cookies</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            id="copy-json-btn"
+            class="px-3 py-1.5 rounded-lg bg-[#252838] hover:bg-[#2f3346] text-white text-xs font-semibold border border-[#31364b] transition"
+          >
+            Copy Redacted JSON
+          </button>
+          <button
+            id="copy-live-cookies-btn"
+            class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition"
+          >
+            Copy Live Cookies
+          </button>
+          <button
+            id="download-json-btn"
+            class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition"
+          >
+            Download JSON
+          </button>
+        </div>
+      </div>
+      <pre class="p-3 sm:p-4 bg-[#12141c] text-xs font-['JetBrains_Mono',monospace] text-emerald-300 overflow-x-auto max-h-80 overflow-y-auto" id="session-json-preview">[]</pre>
     </div>
 
     <!-- Live Logs Terminal Viewer -->
@@ -131,10 +163,53 @@ import DashboardLayout from "../../layouts/DashboardLayout.astro";
 
         runTitle!.innerText = `Run #${run.id.slice(0, 8)}`;
         groupUrlEl!.innerText = run.group_url;
-        statPosts!.innerText = `${run.scraped_count || 0} / ${run.post_limit}`;
         statDuration!.innerText = run.duration || (run.status === "running" ? "In progress" : "-");
         statPid!.innerText = run.pid ? String(run.pid) : "-";
-        viewDatasetBtn.href = `/datasets?runId=${run.id}`;
+
+        if (run.actor_type === "facebook_session_manager") {
+          document.getElementById("run-stat-1-label")!.innerText = "Auth Status";
+          statPosts!.innerText = (run.auth_status || run.status || "pending").toUpperCase();
+          viewDatasetBtn.classList.add("hidden");
+
+          const outputCard = document.getElementById("session-output-card");
+          const jsonPre = document.getElementById("session-json-preview");
+          const cookieBadge = document.getElementById("session-cookie-badge");
+          if (run.output_data && Array.isArray(run.output_data)) {
+            outputCard?.classList.remove("hidden");
+            const formatted = JSON.stringify(run.output_data, null, 2);
+            jsonPre!.textContent = formatted;
+            cookieBadge!.innerText = `${run.cookie_count || run.output_data.length} cookies`;
+
+            document.getElementById("copy-json-btn")?.addEventListener("click", () => {
+              navigator.clipboard.writeText(formatted);
+            });
+            document.getElementById("copy-live-cookies-btn")?.addEventListener("click", async () => {
+              const btn = document.getElementById("copy-live-cookies-btn")!;
+              try {
+                const r = await fetch(`http://127.0.0.1:4000/api/runs/${run.id}/cookies/export`);
+                if (!r.ok) throw new Error("Failed to load live cookies");
+                const liveText = await r.text();
+                await navigator.clipboard.writeText(liveText);
+                btn.innerText = "Copied Live Cookies!";
+                setTimeout(() => { btn.innerText = "Copy Live Cookies"; }, 2000);
+              } catch (e) {
+                btn.innerText = "Error";
+              }
+            });
+            document.getElementById("download-json-btn")?.addEventListener("click", () => {
+              const blob = new Blob([formatted], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `facebook-cookies-redacted-${run.id.slice(0, 8)}.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            });
+          }
+        } else {
+          statPosts!.innerText = `${run.scraped_count || 0} / ${run.post_limit}`;
+          viewDatasetBtn.href = `/datasets?runId=${run.id}`;
+        }
 
         const statusBadges: Record<string, string> = {
           completed: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",

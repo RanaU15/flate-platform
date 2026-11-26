@@ -353,13 +353,16 @@ SAMESITE = {"no_restriction": "None", "none": "None", "lax": "Lax", "strict": "S
 
 
 
-def make_driver():
+def make_driver(profile_dir=None):
     """Create a standard Chrome session with lightweight page settings."""
     o = webdriver.ChromeOptions()
     flags = ["--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
              "--disable-software-rasterizer", "--window-size=1440,1000", "--lang=en-US"]
     for a in flags:
         o.add_argument(a)
+    if profile_dir:
+        os.makedirs(profile_dir, exist_ok=True)
+        o.add_argument(f"--user-data-dir={profile_dir}")
     if HEADLESS:
         o.add_argument("--headless=new")
     o.page_load_strategy = PAGE_LOAD

@@ -74,6 +74,56 @@ class RunManager:
         except Exception as e:
             print(f"Error updating run {self.run_id}: {e}", file=sys.stderr)
 
+def save_failure_diagnostics(driver, run_id, run_mgr):
+    """Save screenshot and sanitized DOM diagnostics to engine/debug/ (gitignored)."""
+    try:
+        debug_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
+        os.makedirs(debug_dir, exist_ok=True)
+        png_path = os.path.join(debug_dir, f"diag_{run_id}.png")
+        html_path = os.path.join(debug_dir, f"diag_{run_id}.html")
+        driver.save_screenshot(png_path)
+        diag = driver.execute_script("""
+            return {
+                url: location.href,
+                title: document.title,
+                readyState: document.readyState,
+                viewport: { w: window.innerWidth, h: window.innerHeight },
+                scrollHeight: document.body ? document.body.scrollHeight : 0,
+                scrollY: window.scrollY,
+                feeds: document.querySelectorAll('[role="feed"]').length,
+                articles: document.querySelectorAll('[role="article"]').length,
+                hasLogin: Boolean(document.querySelector('input[name="email"]')),
+                bodyText: (document.body ? document.body.innerText : '').slice(0, 600)
+            };
+        """)
+        with open(html_path, "w", encoding="utf-8", errors="replace") as f:
+            f.write(driver.page_source or "")
+        run_mgr.log("INFO", f"Diagnostics saved: {png_path} | feeds={diag.get('feeds')} articles={diag.get('articles')} ready={diag.get('readyState')} scrollH={diag.get('scrollHeight')}")
+        return diag
+    except Exception as ex:
+        run_mgr.log("WARN", f"Could not save diagnostics: {ex}")
+        return {}
+
+
+def classify_empty_feed(diag):
+    """Classify why zero posts were detected."""
+    url = (diag.get("url") or "").lower()
+    text = (diag.get("bodyText") or "").lower()
+    if diag.get("hasLogin") or "/login" in url:
+        return "SESSION_EXPIRED"
+    if "/checkpoint" in url:
+        return "AUTHENTICATION_FAILED"
+    if "join group" in text and diag.get("articles", 0) == 0:
+        return "GROUP_MEMBERSHIP_REQUIRED"
+    if "this content isn't available" in text or "you must log in" in text:
+        return "GROUP_ACCESS_DENIED"
+    if diag.get("feeds", 0) == 0:
+        return "FEED_NOT_LOADED"
+    if diag.get("articles", 0) > 0:
+        return "POST_SELECTOR_MISMATCH"
+    return "FEED_EXHAUSTED"
+
+
 def extract_group_info(url):
     match = re.search(r"facebook\.com/groups/([^/?#]+)", url, re.I)
     if match:
@@ -86,6 +136,7 @@ def main():
     parser.add_argument("--group-url", required=True)
     parser.add_argument("--post-limit", type=int, default=10)
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--profile-dir", default="")
     args = parser.parse_args()
 
     run_mgr = RunManager(args.run_id)
@@ -108,9 +159,23 @@ def main():
     driver = None
     try:
         run_mgr.log("INFO", "Initializing Chrome browser instance...")
-        driver = fb_scraper.make_driver()
-        run_mgr.log("INFO", "Logging into Facebook using cookies...")
-        fb_scraper.login_with_cookies(driver)
+        profile_dir = args.profile_dir.strip() if args.profile_dir else None
+        profile_cookie_file = os.path.join(profile_dir, "facebook-cookies.json") if profile_dir else None
+
+        if profile_cookie_file and os.path.exists(profile_cookie_file):
+            run_mgr.log("INFO", "Using authenticated session cookies from profile...")
+            fb_scraper.COOKIE_FILE = profile_cookie_file
+            driver = fb_scraper.make_driver()
+            fb_scraper.login_with_cookies(driver)
+        elif profile_dir:
+            run_mgr.log("INFO", "Using authenticated browser profile for Facebook session...")
+            driver = fb_scraper.make_driver(profile_dir=profile_dir)
+            driver.get("https://www.facebook.com/")
+            time.sleep(2.5)
+        else:
+            driver = fb_scraper.make_driver()
+            run_mgr.log("INFO", "Logging into Facebook using cookies...")
+            fb_scraper.login_with_cookies(driver)
         run_mgr.log("INFO", "Facebook authentication ready. Navigating to group feed...")
 
         target_feed = f"{canonical_url.rstrip('/')}/?sorting_setting=CHRONOLOGICAL"
@@ -128,10 +193,20 @@ def main():
         scroll_attempt = 0
         seen_bodies = set()
         stagnant_count = 0
+        max_scrolls = max(args.post_limit * 5, 40)
         scroll_state = {"maxcount": None, "maxheight": 0}
+        stop_reason = "Completed"
 
         while posts_saved < args.post_limit:
             scroll_attempt += 1
+            if scroll_attempt > max_scrolls:
+                stop_reason = f"Safety scroll limit ({max_scrolls}) reached"
+                run_mgr.log("WARN", stop_reason)
+                break
+
+            cur_url = (driver.current_url or "").lower()
+            if "/login" in cur_url or "/checkpoint" in cur_url:
+                raise RuntimeError("Facebook session expired or hit a checkpoint during scraping.")
 
             # Extract posts using the engine's EXTRACT_JS (flush=False leaves tail for rendering)
             res = driver.execute_script(fb_scraper.EXTRACT_JS, False, fb_scraper.TAIL_KEEP, False, True, True)
@@ -141,6 +216,7 @@ def main():
                 raws = []
 
             new_in_pass = 0
+            dup_in_pass = 0
             now_dt = datetime.now(timezone.utc)
 
             for raw in raws:
@@ -151,6 +227,7 @@ def main():
                     continue
                 body_hash = fb_scraper.hashlib.md5(body.encode("utf-8", "replace")).hexdigest()
                 if body_hash in seen_bodies:
+                    dup_in_pass += 1
                     continue
                 seen_bodies.add(body_hash)
 
@@ -168,6 +245,7 @@ def main():
 
                 hit = next((k for k in keys if k in known), None)
                 if hit:
+                    dup_in_pass += 1
                     continue
 
                 # Parse post date
@@ -207,13 +285,16 @@ def main():
                     new_in_pass += 1
                     for k in keys:
                         known[k] = post_record.get("posted_at", "")
-                    run_mgr.log("INFO", f"Saved post {posts_saved}/{args.post_limit} | Author: {author} | Post ID: {fb_id or 'temp'}")
+                    run_mgr.log("INFO", f"Saved post {posts_saved}/{args.post_limit} | Author: {author} | Post ID: {fb_id or ('temp:' + temp_id[:8])}")
                     run_mgr.update_run(scraped_count=posts_saved)
                 except Exception as ex:
                     run_mgr.log("WARN", f"Could not save post: {ex}")
 
+            run_mgr.log("INFO", f"Scroll {scroll_attempt} | Detected: {len(raws)} | New: {new_in_pass} | Duplicates: {dup_in_pass} | Empty: {stagnant_count}/15")
+
             if posts_saved >= args.post_limit:
-                run_mgr.log("INFO", f"Requested limit of {args.post_limit} posts reached!")
+                stop_reason = f"Requested limit of {args.post_limit} posts reached"
+                run_mgr.log("INFO", stop_reason)
                 break
 
             # Execute prune to free DOM nodes and trigger lazy load as in original script
@@ -221,6 +302,13 @@ def main():
 
             if new_in_pass == 0:
                 stagnant_count += 1
+                if stagnant_count == 1 and posts_saved == 0:
+                    diag = save_failure_diagnostics(driver, args.run_id, run_mgr)
+                    reason_code = classify_empty_feed(diag)
+                    if reason_code in ("SESSION_EXPIRED", "AUTHENTICATION_FAILED", "GROUP_MEMBERSHIP_REQUIRED", "GROUP_ACCESS_DENIED"):
+                        stop_reason = reason_code
+                        run_mgr.log("ERROR", f"Stopping early: {reason_code}")
+                        raise RuntimeError(reason_code)
                 if stagnant_count >= 15:
                     # Final flush before giving up
                     flush_res = driver.execute_script(fb_scraper.EXTRACT_JS, True, 0, False, True, True)

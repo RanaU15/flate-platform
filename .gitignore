@@ -4,5 +4,8 @@ dist/
 pb_data/
 *.log
 facebook-cookies.json
+engine/profiles/
+engine/debug/
+profiles/
 .env
 

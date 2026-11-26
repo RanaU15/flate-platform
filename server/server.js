@@ -17,11 +17,69 @@ const PB_PASSWORD = process.env.PB_PASSWORD || "admin@123";
 const pb = new PocketBase(PB_URL);
 pb.autoCancellation(false);
 
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Private-Network", "true");
+  next();
+});
 app.use(cors());
 app.use(express.json());
 
-// Track running processes by runId: { pid, child, groupUrl }
+// Track running processes by runId: { pid, child, profileDir }
 const runningProcesses = new Map();
+// Prevent concurrent access to the same Chrome browser profile
+const activeProfileLocks = new Set();
+let schemaInitialized = false;
+
+async function ensureSchema() {
+  if (schemaInitialized) return;
+  try {
+    const collections = await pb.collections.getFullList();
+    const byName = new Map(collections.map((c) => [c.name, c]));
+
+    // 1. Ensure scraping_runs has multi-actor fields
+    const runsCol = byName.get("scraping_runs");
+    if (runsCol) {
+      const existingFields = new Set((runsCol.fields || runsCol.schema || []).map((f) => f.name));
+      const newFields = [];
+      if (!existingFields.has("actor_type")) newFields.push({ name: "actor_type", type: "text" });
+      if (!existingFields.has("account_id")) newFields.push({ name: "account_id", type: "text" });
+      if (!existingFields.has("input_config")) newFields.push({ name: "input_config", type: "json" });
+      if (!existingFields.has("output_data")) newFields.push({ name: "output_data", type: "json" });
+      if (!existingFields.has("cookie_count")) newFields.push({ name: "cookie_count", type: "number" });
+      if (!existingFields.has("auth_status")) newFields.push({ name: "auth_status", type: "text" });
+
+      if (newFields.length > 0) {
+        const currentFields = runsCol.fields || runsCol.schema || [];
+        await pb.collections.update(runsCol.id, {
+          fields: [...currentFields, ...newFields],
+        });
+        console.log("[Server] Updated scraping_runs schema with multi-actor fields");
+      }
+    }
+
+    // 2. Ensure facebook_accounts collection exists
+    if (!byName.has("facebook_accounts")) {
+      await pb.collections.create({
+        name: "facebook_accounts",
+        type: "base",
+        fields: [
+          { name: "label", type: "text", required: true },
+          { name: "profile_dir", type: "text", required: true },
+          { name: "auth_status", type: "text" },
+          { name: "cookie_count", type: "number" },
+          { name: "cookie_metadata", type: "json" },
+          { name: "last_validated_at", type: "text" },
+          { name: "last_error", type: "text" },
+        ],
+      });
+      console.log("[Server] Created facebook_accounts collection in PocketBase 8092");
+    }
+
+    schemaInitialized = true;
+  } catch (err) {
+    console.error("[Server] Schema migration warning:", err.message);
+  }
+}
 
 // Authenticate to PocketBase
 async function ensureAuth() {
@@ -33,6 +91,7 @@ async function ensureAuth() {
       console.error("[Server] PB auth error:", err.message);
     }
   }
+  await ensureSchema();
 }
 
 // Stats endpoint
@@ -92,63 +151,208 @@ app.get("/api/runs/:id", async (req, res) => {
   }
 });
 
-// Start new scraping run
+// Export live cookies from local profile directory (never stored in PocketBase/logs)
+app.get("/api/runs/:id/cookies/export", async (req, res) => {
+  try {
+    await ensureAuth();
+    const run = await pb.collection("scraping_runs").getOne(req.params.id);
+    if (!run.account_id) {
+      return res.status(404).json({ error: "No account linked to this run." });
+    }
+    const acc = await pb.collection("facebook_accounts").getOne(run.account_id);
+    const cookiePath = path.join(acc.profile_dir, "facebook-cookies.json");
+    const fs = await import("fs");
+    if (!fs.existsSync(cookiePath)) {
+      return res.status(404).json({ error: "Local cookie file not found. Run Session Manager first." });
+    }
+    const raw = fs.readFileSync(cookiePath, "utf-8");
+    res.setHeader("Content-Type", "application/json");
+    res.send(raw);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// List Facebook accounts (redacted metadata only)
+app.get("/api/accounts", async (req, res) => {
+  try {
+    await ensureAuth();
+    const items = await pb.collection("facebook_accounts").getFullList();
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delete Facebook account record
+app.delete("/api/accounts/:id", async (req, res) => {
+  try {
+    await ensureAuth();
+    await pb.collection("facebook_accounts").delete(req.params.id);
+    res.json({ message: "Account deleted" });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Start new run (supports both facebook_group_scraper and facebook_session_manager)
 app.post("/api/runs", async (req, res) => {
-  const { groupUrl, postLimit } = req.body;
-
-  if (!groupUrl || !groupUrl.includes("facebook.com")) {
-    return res.status(400).json({ error: "A valid Facebook group URL is required." });
-  }
-
-  const validLimits = [10, 20, 50, 100];
-  const limit = parseInt(postLimit) || 10;
-  if (!validLimits.includes(limit)) {
-    return res.status(400).json({ error: "Post limit must be 10, 20, 50, or 100." });
-  }
+  const actorType = req.body.actorType || "facebook_group_scraper";
+  const pythonExe = "D:\\fb group scrpe\\venv\\Scripts\\python.exe";
 
   try {
     await ensureAuth();
 
-    // Create run record in PocketBase
+    if (actorType === "facebook_session_manager") {
+      const { accountLabel, existingAccountId, timeoutSeconds, headless } = req.body;
+      const timeout = Math.min(Math.max(parseInt(timeoutSeconds) || 180, 30), 600);
+      let accountRecord = null;
+      let profileDir = "";
+      let finalLabel = (accountLabel || "").trim();
+
+      if (existingAccountId) {
+        accountRecord = await pb.collection("facebook_accounts").getOne(existingAccountId);
+        profileDir = accountRecord.profile_dir;
+        if (!finalLabel) finalLabel = accountRecord.label;
+      } else {
+        if (!finalLabel) {
+          return res.status(400).json({ error: "Account label is required for a new session." });
+        }
+        const safeSlug = finalLabel.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 32) || "account";
+        profileDir = path.resolve(__dirname, `../engine/profiles/${safeSlug}_${Date.now()}`);
+        accountRecord = await pb.collection("facebook_accounts").create({
+          label: finalLabel,
+          profile_dir: profileDir,
+          auth_status: "pending",
+          cookie_count: 0,
+        });
+      }
+
+      if (activeProfileLocks.has(profileDir)) {
+        return res.status(409).json({
+          error: "This browser profile is already in use by another active run. Please wait for it to finish.",
+        });
+      }
+
+      const record = await pb.collection("scraping_runs").create({
+        actor_name: "Facebook Cookie & Session Manager",
+        actor_type: "facebook_session_manager",
+        account_id: accountRecord.id,
+        group_url: "https://www.facebook.com/",
+        post_limit: 1,
+        scraped_count: 0,
+        status: "pending",
+        auth_status: "pending",
+        input_config: { accountLabel: finalLabel, existingAccountId: existingAccountId || null, timeoutSeconds: timeout, headless: Boolean(headless) },
+        start_time: new Date().toISOString(),
+      });
+
+      const runId = record.id;
+      const workerScript = path.resolve(__dirname, "../engine/session_manager.py");
+      const spawnArgs = [
+        workerScript,
+        "--run-id", runId,
+        "--account-id", accountRecord.id,
+        "--account-label", finalLabel,
+        "--profile-dir", profileDir,
+        "--timeout", String(timeout),
+      ];
+      if (headless) spawnArgs.push("--headless");
+
+      activeProfileLocks.add(profileDir);
+      console.log(`[Worker] Spawning session manager for run ${runId} (profile: ${profileDir})`);
+      const child = spawn(pythonExe, spawnArgs, {
+        cwd: path.resolve(__dirname, "../engine"),
+        env: { ...process.env, POCKETBASE_URL: PB_URL, PB_EMAIL, PB_PASSWORD },
+      });
+
+      runningProcesses.set(runId, { child, pid: child.pid, profileDir });
+      await pb.collection("scraping_runs").update(runId, { pid: child.pid, status: "running" });
+
+      child.stdout.on("data", (d) => console.log(`[Session ${runId}] ${d.toString().trim()}`));
+      child.stderr.on("data", (d) => console.error(`[Session ${runId} ERR] ${d.toString().trim()}`));
+      child.on("close", async (code) => {
+        activeProfileLocks.delete(profileDir);
+        runningProcesses.delete(runId);
+        try {
+          await ensureAuth();
+          const cur = await pb.collection("scraping_runs").getOne(runId);
+          if (cur.status === "running") {
+            await pb.collection("scraping_runs").update(runId, {
+              status: code === 0 ? "completed" : "failed",
+              end_time: new Date().toISOString(),
+            });
+          }
+        } catch (e) {
+          console.error("Error updating session run on close:", e.message);
+        }
+      });
+
+      return res.status(201).json({
+        message: "Session Manager run started",
+        runId,
+        accountId: accountRecord.id,
+        status: "running",
+      });
+    }
+
+    // Actor 1: Facebook Group Scraper
+    const { groupUrl, postLimit, accountId } = req.body;
+
+    if (!groupUrl || !groupUrl.includes("facebook.com")) {
+      return res.status(400).json({ error: "A valid Facebook group URL is required." });
+    }
+
+    const validLimits = [10, 20, 50, 100];
+    const limit = parseInt(postLimit) || 10;
+    if (!validLimits.includes(limit)) {
+      return res.status(400).json({ error: "Post limit must be 10, 20, 50, or 100." });
+    }
+
+    let profileDir = "";
+    if (accountId) {
+      const acc = await pb.collection("facebook_accounts").getOne(accountId);
+      profileDir = acc.profile_dir || "";
+      if (profileDir && activeProfileLocks.has(profileDir)) {
+        return res.status(409).json({
+          error: "Selected Facebook account profile is currently locked by another run.",
+        });
+      }
+    }
+
     const record = await pb.collection("scraping_runs").create({
       actor_name: "Facebook Groups Scraper",
+      actor_type: "facebook_group_scraper",
+      account_id: accountId || "",
       group_url: groupUrl.trim(),
       post_limit: limit,
       scraped_count: 0,
       status: "pending",
+      input_config: { groupUrl: groupUrl.trim(), postLimit: limit, accountId: accountId || null },
       start_time: new Date().toISOString(),
     });
 
     const runId = record.id;
-    const pythonExe = "D:\\fb group scrpe\\venv\\Scripts\\python.exe";
     const workerScript = path.resolve(__dirname, "../engine/run_worker.py");
+    const spawnArgs = [
+      workerScript,
+      "--group-url", groupUrl.trim(),
+      "--post-limit", String(limit),
+      "--run-id", runId,
+    ];
+    if (profileDir) {
+      spawnArgs.push("--profile-dir", profileDir);
+      activeProfileLocks.add(profileDir);
+    }
 
     console.log(`[Worker] Spawning scraper for run ${runId}`);
-    const child = spawn(
-      pythonExe,
-      [
-        workerScript,
-        "--group-url",
-        groupUrl.trim(),
-        "--post-limit",
-        String(limit),
-        "--run-id",
-        runId,
-      ],
-      {
-        cwd: path.resolve(__dirname, "../engine"),
-        env: {
-          ...process.env,
-          POCKETBASE_URL: PB_URL,
-          PB_EMAIL,
-          PB_PASSWORD,
-        },
-      }
-    );
+    const child = spawn(pythonExe, spawnArgs, {
+      cwd: path.resolve(__dirname, "../engine"),
+      env: { ...process.env, POCKETBASE_URL: PB_URL, PB_EMAIL, PB_PASSWORD },
+    });
 
-    runningProcesses.set(runId, { child, pid: child.pid });
+    runningProcesses.set(runId, { child, pid: child.pid, profileDir });
 
-    // Update with PID
     await pb.collection("scraping_runs").update(runId, {
       pid: child.pid,
       status: "running",
@@ -164,6 +368,7 @@ app.post("/api/runs", async (req, res) => {
 
     child.on("close", async (code) => {
       console.log(`[Run ${runId}] Process exited with code ${code}`);
+      if (profileDir) activeProfileLocks.delete(profileDir);
       runningProcesses.delete(runId);
       try {
         await ensureAuth();
@@ -198,6 +403,7 @@ app.post("/api/runs/:id/cancel", async (req, res) => {
 
     const proc = runningProcesses.get(runId);
     if (proc && proc.child) {
+      if (proc.profileDir) activeProfileLocks.delete(proc.profileDir);
       try {
         spawn("taskkill", ["/pid", String(proc.child.pid), "/f", "/t"]);
       } catch (e) {
@@ -234,48 +440,133 @@ app.post("/api/runs/:id/retry", async (req, res) => {
   try {
     await ensureAuth();
     const originalRun = await pb.collection("scraping_runs").getOne(runId);
+    const actorType = originalRun.actor_type || "facebook_group_scraper";
+    const pythonExe = "D:\\fb group scrpe\\venv\\Scripts\\python.exe";
 
-    // Call start run internally
+    if (actorType === "facebook_session_manager") {
+      const accountId = originalRun.account_id;
+      const acc = await pb.collection("facebook_accounts").getOne(accountId);
+      const profileDir = acc.profile_dir;
+      if (activeProfileLocks.has(profileDir)) {
+        return res.status(409).json({ error: "This browser profile is already in use." });
+      }
+      const timeout = originalRun.input_config?.timeoutSeconds || 180;
+      const headless = Boolean(originalRun.input_config?.headless);
+
+      const newRecord = await pb.collection("scraping_runs").create({
+        actor_name: "Facebook Cookie & Session Manager",
+        actor_type: "facebook_session_manager",
+        account_id: accountId,
+        group_url: originalRun.group_url,
+        post_limit: 0,
+        scraped_count: 0,
+        status: "pending",
+        auth_status: "pending",
+        input_config: originalRun.input_config || {},
+        start_time: new Date().toISOString(),
+      });
+
+      const newRunId = newRecord.id;
+      const workerScript = path.resolve(__dirname, "../engine/session_manager.py");
+      const spawnArgs = [
+        workerScript,
+        "--run-id", newRunId,
+        "--account-id", accountId,
+        "--account-label", acc.label,
+        "--profile-dir", profileDir,
+        "--timeout", String(timeout),
+      ];
+      if (headless) spawnArgs.push("--headless");
+
+      activeProfileLocks.add(profileDir);
+      const child = spawn(pythonExe, spawnArgs, {
+        cwd: path.resolve(__dirname, "../engine"),
+        env: { ...process.env, POCKETBASE_URL: PB_URL, PB_EMAIL, PB_PASSWORD },
+      });
+
+      runningProcesses.set(newRunId, { child, pid: child.pid, profileDir });
+      await pb.collection("scraping_runs").update(newRunId, { pid: child.pid, status: "running" });
+
+      child.on("close", async (code) => {
+        activeProfileLocks.delete(profileDir);
+        runningProcesses.delete(newRunId);
+        try {
+          await ensureAuth();
+          const cur = await pb.collection("scraping_runs").getOne(newRunId);
+          if (cur.status === "running") {
+            await pb.collection("scraping_runs").update(newRunId, {
+              status: code === 0 ? "completed" : "failed",
+              end_time: new Date().toISOString(),
+            });
+          }
+        } catch (e) {}
+      });
+
+      return res.json({ message: "Retry session run launched", newRunId, status: "running" });
+    }
+
+    // Retry Actor 1: Facebook Group Scraper
+    let profileDir = "";
+    if (originalRun.account_id) {
+      try {
+        const acc = await pb.collection("facebook_accounts").getOne(originalRun.account_id);
+        profileDir = acc.profile_dir || "";
+        if (profileDir && activeProfileLocks.has(profileDir)) {
+          return res.status(409).json({ error: "Selected account profile is currently locked." });
+        }
+      } catch (e) {}
+    }
+
     const newRecord = await pb.collection("scraping_runs").create({
       actor_name: originalRun.actor_name || "Facebook Groups Scraper",
+      actor_type: "facebook_group_scraper",
+      account_id: originalRun.account_id || "",
       group_url: originalRun.group_url,
       post_limit: originalRun.post_limit,
       scraped_count: 0,
       status: "pending",
+      input_config: originalRun.input_config || {},
       start_time: new Date().toISOString(),
     });
 
     const newRunId = newRecord.id;
-    const pythonExe = "D:\\fb group scrpe\\venv\\Scripts\\python.exe";
     const workerScript = path.resolve(__dirname, "../engine/run_worker.py");
+    const spawnArgs = [
+      workerScript,
+      "--group-url", originalRun.group_url,
+      "--post-limit", String(originalRun.post_limit),
+      "--run-id", newRunId,
+    ];
+    if (profileDir) {
+      spawnArgs.push("--profile-dir", profileDir);
+      activeProfileLocks.add(profileDir);
+    }
 
-    const child = spawn(
-      pythonExe,
-      [
-        workerScript,
-        "--group-url",
-        originalRun.group_url,
-        "--post-limit",
-        String(originalRun.post_limit),
-        "--run-id",
-        newRunId,
-      ],
-      {
-        cwd: path.resolve(__dirname, "../engine"),
-        env: {
-          ...process.env,
-          POCKETBASE_URL: PB_URL,
-          PB_EMAIL,
-          PB_PASSWORD,
-        },
-      }
-    );
+    const child = spawn(pythonExe, spawnArgs, {
+      cwd: path.resolve(__dirname, "../engine"),
+      env: { ...process.env, POCKETBASE_URL: PB_URL, PB_EMAIL, PB_PASSWORD },
+    });
 
-    runningProcesses.set(newRunId, { child, pid: child.pid });
+    runningProcesses.set(newRunId, { child, pid: child.pid, profileDir });
 
     await pb.collection("scraping_runs").update(newRunId, {
       pid: child.pid,
       status: "running",
+    });
+
+    child.on("close", async (code) => {
+      if (profileDir) activeProfileLocks.delete(profileDir);
+      runningProcesses.delete(newRunId);
+      try {
+        await ensureAuth();
+        const cur = await pb.collection("scraping_runs").getOne(newRunId);
+        if (cur.status === "running") {
+          await pb.collection("scraping_runs").update(newRunId, {
+            status: code === 0 ? "completed" : "failed",
+            end_time: new Date().toISOString(),
+          });
+        }
+      } catch (e) {}
     });
 
     res.json({
