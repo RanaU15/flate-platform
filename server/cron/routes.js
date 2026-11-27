@@ -22,6 +22,13 @@ function readLocalCsv() {
   return { filename: path.basename(csvPath), totalLines: lines.length, validCount: groups.length, invalidCount, duplicateCount, loadedAt: new Date().toISOString(), groups };
 }
 
+function requireAdminKey(req, res, next) {
+  const expected = process.env.ADMIN_API_KEY;
+  if (!expected) return next();
+  if (req.headers["x-api-key"] === expected) return next();
+  return res.status(401).json({ error: "Unauthorized: invalid or missing x-api-key" });
+}
+
 export function registerCronRoutes(app, { pb, ensureAuth, cronScheduler }) {
   app.get("/api/cron/config", async (req, res) => {
     try { res.json(await cronScheduler.getOrCreateConfig()); } catch (e) { res.status(500).json({ error: e.message }); }
@@ -46,19 +53,19 @@ export function registerCronRoutes(app, { pb, ensureAuth, cronScheduler }) {
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/cron/authenticate", async (req, res) => {
+  app.post("/api/cron/authenticate", requireAdminKey, async (req, res) => {
     try { res.json(await cronScheduler.authenticate()); } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/cron/start", async (req, res) => {
+  app.post("/api/cron/start", requireAdminKey, async (req, res) => {
     try { await cronScheduler.start(); res.json({ message: "Cron Scraper started" }); } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/cron/resume", async (req, res) => {
+  app.post("/api/cron/resume", requireAdminKey, async (req, res) => {
     try { await cronScheduler.resume(); res.json({ message: "Cron Scraper resumed" }); } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  app.post("/api/cron/stop", async (req, res) => {
+  app.post("/api/cron/stop", requireAdminKey, async (req, res) => {
     try { await cronScheduler.stop(); res.json({ message: "Cron Scraper stopped" }); } catch (e) { res.status(500).json({ error: e.message }); }
   });
 

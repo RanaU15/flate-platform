@@ -123,10 +123,15 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
   </div>
 
   <script>
+    const API_BASE = (import.meta.env.PUBLIC_API_URL || localStorage.getItem("flate_api_url") || "http://127.0.0.1:4000").replace(/\/$/, "");
+    const authHeaders = () => {
+      const k = localStorage.getItem("flate_admin_key") || "";
+      return k ? { "x-api-key": k } : {};
+    };
     let nextRunIso: string | null = null;
 
     async function loadCsv() {
-      const r = await fetch("http://127.0.0.1:4000/api/cron/groups");
+      const r = await fetch(`${API_BASE}/api/cron/groups`);
       if (!r.ok) return;
       const d = await r.json();
       document.getElementById("csv-file")!.innerText = d.filename || "-";
@@ -137,7 +142,7 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
     }
 
     async function refreshStatus() {
-      const r = await fetch("http://127.0.0.1:4000/api/cron/status");
+      const r = await fetch(`${API_BASE}/api/cron/status`);
       if (!r.ok) return;
       const { config, latestBatch } = await r.json();
       const st = config.status || "IDLE";
@@ -161,7 +166,7 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
       if (latestBatch) {
         document.getElementById("cron-progress")!.innerText = `${latestBatch.completed_groups || 0} / ${latestBatch.total_groups || 0}`;
         document.getElementById("cron-log-batch-label")!.innerText = `Batch #${latestBatch.batch_number}`;
-        const lr = await fetch(`http://127.0.0.1:4000/api/cron/batches/${latestBatch.id}/logs`);
+        const lr = await fetch(`${API_BASE}/api/cron/batches/${latestBatch.id}/logs`);
         if (lr.ok) {
           const ld = await lr.json();
           const box = document.getElementById("cron-logs-container")!;
@@ -175,7 +180,7 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
     }
 
     async function loadBatches() {
-      const r = await fetch("http://127.0.0.1:4000/api/cron/batches");
+      const r = await fetch(`${API_BASE}/api/cron/batches`);
       if (!r.ok) return;
       const d = await r.json();
       const tbody = document.getElementById("cron-batches-body")!;
@@ -211,26 +216,26 @@ import DashboardLayout from "../layouts/DashboardLayout.astro";
 
     document.getElementById("reload-csv-btn")?.addEventListener("click", loadCsv);
     document.getElementById("cron-auth-btn")?.addEventListener("click", async () => {
-      await fetch("http://127.0.0.1:4000/api/cron/authenticate", { method: "POST" });
+      await fetch(`${API_BASE}/api/cron/authenticate`, { method: "POST", headers: authHeaders() });
       refreshStatus();
     });
     document.getElementById("cron-start-btn")?.addEventListener("click", async () => {
-      await fetch("http://127.0.0.1:4000/api/cron/start", { method: "POST" });
+      await fetch(`${API_BASE}/api/cron/start`, { method: "POST", headers: authHeaders() });
       refreshStatus();
     });
     document.getElementById("cron-resume-btn")?.addEventListener("click", async () => {
-      await fetch("http://127.0.0.1:4000/api/cron/resume", { method: "POST" });
+      await fetch(`${API_BASE}/api/cron/resume`, { method: "POST", headers: authHeaders() });
       refreshStatus();
     });
     document.getElementById("cron-stop-btn")?.addEventListener("click", async () => {
-      await fetch("http://127.0.0.1:4000/api/cron/stop", { method: "POST" });
+      await fetch(`${API_BASE}/api/cron/stop`, { method: "POST", headers: authHeaders() });
       refreshStatus();
     });
     document.getElementById("cron-config-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      await fetch("http://127.0.0.1:4000/api/cron/config", {
+      await fetch(`${API_BASE}/api/cron/config`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           initial_posts_per_group: parseInt((document.getElementById("cfg-initial") as HTMLInputElement).value) || 10,
           delay_minutes: parseInt((document.getElementById("cfg-delay") as HTMLInputElement).value) || 30,
