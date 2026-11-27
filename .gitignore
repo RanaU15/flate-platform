@@ -7,5 +7,6 @@ facebook-cookies.json
 engine/profiles/
 engine/debug/
 profiles/
+exports/
 .env
 

@@ -4,6 +4,9 @@ import { spawn } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 import PocketBase from "pocketbase";
+import { createCronScheduler } from "./cron/scheduler.js";
+import { registerCronRoutes } from "./cron/routes.js";
+import { registerDatasetRoutes } from "./datasets/routes.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,6 +32,11 @@ const runningProcesses = new Map();
 // Prevent concurrent access to the same Chrome browser profile
 const activeProfileLocks = new Set();
 let schemaInitialized = false;
+
+const cronScheduler = createCronScheduler({ pb, ensureAuth, PB_URL, PB_EMAIL, PB_PASSWORD });
+registerCronRoutes(app, { pb, ensureAuth, cronScheduler });
+registerDatasetRoutes(app, { pb, ensureAuth });
+cronScheduler.recover();
 
 async function ensureSchema() {
   if (schemaInitialized) return;
@@ -73,6 +81,265 @@ async function ensureSchema() {
         ],
       });
       console.log("[Server] Created facebook_accounts collection in PocketBase 8092");
+    }
+
+    // 3. Extend posts collection for multi-actor & batch tracking
+    const postsCol = byName.get("posts");
+    if (postsCol) {
+      const existing = new Set((postsCol.fields || postsCol.schema || []).map((f) => f.name));
+      const addFields = [];
+      for (const fname of ["dedupe_key", "post_id_source", "actor_type", "actor_name", "run_id", "schedule_id", "batch_id", "first_seen_at", "last_seen_at"]) {
+        if (!existing.has(fname)) addFields.push({ name: fname, type: "text" });
+      }
+      if (addFields.length > 0) {
+        const cur = postsCol.fields || postsCol.schema || [];
+        await pb.collections.update(postsCol.id, { fields: [...cur, ...addFields] });
+        console.log("[Server] Extended posts schema for multi-actor tracking");
+      }
+    }
+
+    // 4. Ensure facebook_groups collection exists
+    if (!byName.has("facebook_groups")) {
+      await pb.collections.create({
+        name: "facebook_groups",
+        type: "base",
+        fields: [
+          { name: "group_id", type: "text", required: true },
+          { name: "group_name", type: "text" },
+          { name: "group_url", type: "text", required: true },
+          { name: "normalized_url", type: "text", required: true },
+          { name: "enabled", type: "bool" },
+          { name: "last_attempted_at", type: "text" },
+          { name: "last_successful_at", type: "text" },
+          { name: "last_status", type: "text" },
+          { name: "total_posts", type: "number" },
+          { name: "failure_count", type: "number" },
+          { name: "last_error", type: "text" },
+        ],
+      });
+      console.log("[Server] Created facebook_groups collection");
+    }
+
+    // 5. Ensure scraping_schedules collection exists
+    if (!byName.has("scraping_schedules")) {
+      await pb.collections.create({
+        name: "scraping_schedules",
+        type: "base",
+        fields: [
+          { name: "schedule_name", type: "text", required: true },
+          { name: "account_reference", type: "text" },
+          { name: "delay_minutes", type: "number" },
+          { name: "posts_per_group", type: "number" },
+          { name: "max_workers", type: "number" },
+          { name: "retry_limit", type: "number" },
+          { name: "enabled", type: "bool" },
+          { name: "auto_repeat", type: "bool" },
+          { name: "auto_export_csv", type: "bool" },
+          { name: "auto_export_json", type: "bool" },
+          { name: "status", type: "text" },
+          { name: "current_batch", type: "number" },
+          { name: "last_completed_at", type: "text" },
+          { name: "next_run_at", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scraping_schedules collection");
+    }
+
+    // 6. Ensure scheduled_batches collection exists
+    if (!byName.has("scheduled_batches")) {
+      await pb.collections.create({
+        name: "scheduled_batches",
+        type: "base",
+        fields: [
+          { name: "schedule_id", type: "text", required: true },
+          { name: "batch_number", type: "number" },
+          { name: "total_groups", type: "number" },
+          { name: "completed_groups", type: "number" },
+          { name: "successful_groups", type: "number" },
+          { name: "failed_groups", type: "number" },
+          { name: "pending_groups", type: "number" },
+          { name: "new_posts", type: "number" },
+          { name: "duplicate_posts", type: "number" },
+          { name: "started_at", type: "text" },
+          { name: "completed_at", type: "text" },
+          { name: "next_run_at", type: "text" },
+          { name: "duration_seconds", type: "number" },
+          { name: "status", type: "text" },
+          { name: "stopping_reason", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scheduled_batches collection");
+    }
+
+    // 7. Ensure scheduled_group_jobs collection exists
+    if (!byName.has("scheduled_group_jobs")) {
+      await pb.collections.create({
+        name: "scheduled_group_jobs",
+        type: "base",
+        fields: [
+          { name: "batch_id", type: "text", required: true },
+          { name: "group_reference", type: "text", required: true },
+          { name: "group_url", type: "text" },
+          { name: "group_name", type: "text" },
+          { name: "run_id", type: "text" },
+          { name: "status", type: "text" },
+          { name: "attempts", type: "number" },
+          { name: "posts_detected", type: "number" },
+          { name: "new_posts", type: "number" },
+          { name: "duplicate_posts", type: "number" },
+          { name: "started_at", type: "text" },
+          { name: "completed_at", type: "text" },
+          { name: "duration_seconds", type: "number" },
+          { name: "error_message", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scheduled_group_jobs collection");
+    }
+
+    // 8. Ensure post_observations collection exists
+    if (!byName.has("post_observations")) {
+      await pb.collections.create({
+        name: "post_observations",
+        type: "base",
+        fields: [
+          { name: "post_id", type: "text", required: true },
+          { name: "actor_type", type: "text" },
+          { name: "run_id", type: "text" },
+          { name: "batch_id", type: "text" },
+          { name: "group_id", type: "text" },
+          { name: "observed_at", type: "text" },
+          { name: "is_new_post", type: "bool" },
+        ],
+      });
+      console.log("[Server] Created post_observations collection");
+    }
+
+    // 9. Actor 3 dedicated collections: scheduled_posts, scheduled_group_state, scheduled_logs
+    if (!byName.has("scheduled_posts")) {
+      await pb.collections.create({
+        name: "scheduled_posts",
+        type: "base",
+        fields: [
+          { name: "facebook_post_id", type: "text" },
+          { name: "dedupe_key", type: "text", required: true },
+          { name: "post_id_source", type: "text" },
+          { name: "actor_type", type: "text" },
+          { name: "actor_name", type: "text" },
+          { name: "group_id", type: "text" },
+          { name: "group_name", type: "text" },
+          { name: "group_url", type: "text" },
+          { name: "author", type: "text" },
+          { name: "content", type: "text" },
+          { name: "permalink", type: "text" },
+          { name: "images", type: "json" },
+          { name: "posted_at", type: "text" },
+          { name: "scraped_at", type: "text" },
+          { name: "first_seen_at", type: "text" },
+          { name: "last_seen_at", type: "text" },
+          { name: "batch_id", type: "text" },
+          { name: "batch_number", type: "number" },
+          { name: "run_id", type: "text" },
+          { name: "collection_mode", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scheduled_posts collection");
+    }
+
+    if (!byName.has("scheduled_group_state")) {
+      await pb.collections.create({
+        name: "scheduled_group_state",
+        type: "base",
+        fields: [
+          { name: "group_id", type: "text", required: true },
+          { name: "group_name", type: "text" },
+          { name: "group_url", type: "text" },
+          { name: "initialized", type: "bool" },
+          { name: "initial_collection_completed_at", type: "text" },
+          { name: "last_attempted_at", type: "text" },
+          { name: "last_successful_at", type: "text" },
+          { name: "last_checkpoint_at", type: "text" },
+          { name: "last_known_post_id", type: "text" },
+          { name: "checkpoint_post_ids", type: "json" },
+          { name: "last_batch_id", type: "text" },
+          { name: "total_unique_posts", type: "number" },
+          { name: "last_new_posts_count", type: "number" },
+          { name: "last_duplicate_count", type: "number" },
+          { name: "last_status", type: "text" },
+          { name: "consecutive_failures", type: "number" },
+          { name: "last_error", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scheduled_group_state collection");
+    }
+
+    if (!byName.has("scheduled_logs")) {
+      await pb.collections.create({
+        name: "scheduled_logs",
+        type: "base",
+        fields: [
+          { name: "batch_id", type: "text" },
+          { name: "group_id", type: "text" },
+          { name: "level", type: "text" },
+          { name: "message", type: "text" },
+          { name: "timestamp", type: "text" },
+        ],
+      });
+      console.log("[Server] Created scheduled_logs collection");
+    }
+
+    // Dedicated Actor 3 Cron collections
+    const cronCollections = [
+      { name: "cron_posts", fields: [
+        { name: "facebook_post_id", type: "text" }, { name: "dedupe_key", type: "text", required: true },
+        { name: "post_id_source", type: "text" }, { name: "actor_type", type: "text" }, { name: "actor_name", type: "text" },
+        { name: "batch_id", type: "text" }, { name: "batch_number", type: "number" },
+        { name: "group_id", type: "text" }, { name: "group_name", type: "text" }, { name: "group_url", type: "text" },
+        { name: "author", type: "text" }, { name: "content", type: "text" }, { name: "permalink", type: "text" },
+        { name: "images", type: "json" }, { name: "posted_at", type: "text" }, { name: "scraped_at", type: "text" },
+        { name: "first_seen_at", type: "text" }, { name: "last_seen_at", type: "text" }, { name: "collection_mode", type: "text" }
+      ]},
+      { name: "cron_batches", fields: [
+        { name: "batch_number", type: "number" }, { name: "status", type: "text" }, { name: "collection_mode", type: "text" },
+        { name: "total_groups", type: "number" }, { name: "completed_groups", type: "number" },
+        { name: "successful_groups", type: "number" }, { name: "failed_groups", type: "number" },
+        { name: "new_posts", type: "number" }, { name: "cron_duplicates", type: "number" },
+        { name: "cross_actor_duplicates", type: "number" }, { name: "started_at", type: "text" },
+        { name: "completed_at", type: "text" }, { name: "next_run_at", type: "text" }, { name: "duration_seconds", type: "number" },
+        { name: "completed_group_ids", type: "json" }
+      ]},
+      { name: "cron_group_state", fields: [
+        { name: "group_id", type: "text", required: true }, { name: "group_name", type: "text" }, { name: "group_url", type: "text" },
+        { name: "initialized", type: "bool" }, { name: "last_attempted_at", type: "text" }, { name: "last_successful_at", type: "text" },
+        { name: "last_batch_id", type: "text" }, { name: "last_new_posts", type: "number" }, { name: "last_duplicate_posts", type: "number" },
+        { name: "last_status", type: "text" }, { name: "failure_count", type: "number" }
+      ]},
+      { name: "cron_config", fields: [
+        { name: "enabled", type: "bool" }, { name: "status", type: "text" }, { name: "initial_posts_per_group", type: "number" },
+        { name: "delay_minutes", type: "number" }, { name: "workers", type: "number" }, { name: "retry_limit", type: "number" },
+        { name: "current_batch_id", type: "text" }, { name: "current_batch_number", type: "number" },
+        { name: "next_run_at", type: "text" }, { name: "last_completed_at", type: "text" },
+        { name: "authentication_status", type: "text" }, { name: "heartbeat_at", type: "text" },
+        { name: "stop_requested", type: "bool" }, { name: "last_error", type: "text" },
+        { name: "auto_export_csv", type: "bool" }, { name: "auto_export_json", type: "bool" }
+      ]},
+      { name: "cron_logs", fields: [
+        { name: "batch_id", type: "text" }, { name: "group_id", type: "text" },
+        { name: "log_level", type: "text" }, { name: "event_type", type: "text" },
+        { name: "message", type: "text" }, { name: "timestamp", type: "text" }
+      ]}
+    ];
+    for (const col of cronCollections) {
+      if (!byName.has(col.name)) {
+        await pb.collections.create({ name: col.name, type: "base", fields: col.fields });
+        console.log(`[Server] Created ${col.name} collection`);
+      } else if (col.name === "cron_batches") {
+        const existing = byName.get("cron_batches");
+        const curFields = existing.fields || existing.schema || [];
+        if (!curFields.some((f) => f.name === "completed_group_ids")) {
+          await pb.collections.update(existing.id, { fields: [...curFields, { name: "completed_group_ids", type: "json" }] });
+          console.log("[Server] Added completed_group_ids to cron_batches");
+        }
+      }
     }
 
     schemaInitialized = true;

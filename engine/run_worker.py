@@ -137,6 +137,9 @@ def main():
     parser.add_argument("--post-limit", type=int, default=10)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--profile-dir", default="")
+    parser.add_argument("--batch-id", default="")
+    parser.add_argument("--schedule-id", default="")
+    parser.add_argument("--actor-type", default="facebook_group_scraper")
     args = parser.parse_args()
 
     run_mgr = RunManager(args.run_id)
@@ -183,8 +186,9 @@ def main():
         time.sleep(3.5)
 
         title = driver.title or ""
-        run_mgr.log("INFO", f"Group page loaded: {title}")
-        run_mgr.update_run(group_name=title.replace(" | Facebook", "").strip())
+        clean_group_name = re.sub(r"^\(\d+\+?\)\s*", "", title).replace(" | Facebook", "").strip()
+        run_mgr.log("INFO", f"Group page loaded: {clean_group_name}")
+        run_mgr.update_run(group_name=clean_group_name)
 
         known = pb.existing(gid)
         run_mgr.log("INFO", f"Preloaded {len(known)} existing records for deduplication.")
@@ -257,10 +261,19 @@ def main():
                         break
 
                 images = raw.get("images") or []
+                now_iso = fb_scraper.pb_date(datetime.now(timezone.utc))
+                actor_type = args.actor_type or "facebook_group_scraper"
+                actor_name = "Facebook Scheduled Scraper" if actor_type == "facebook_scheduled_scraper" else "Facebook Group Scraper"
                 post_record = {
                     "run_id": args.run_id,
+                    "schedule_id": args.schedule_id or "",
+                    "batch_id": args.batch_id or "",
+                    "actor_type": actor_type,
+                    "actor_name": actor_name,
+                    "post_id_source": "facebook" if fb_id else "generated",
+                    "dedupe_key": fb_id or temp_id,
                     "group_id": gid,
-                    "group_name": title,
+                    "group_name": clean_group_name,
                     "group_url": canonical_url,
                     "body": body,
                     "author": author,
@@ -274,17 +287,31 @@ def main():
                     "images": images,
                     "image_count": len(images),
                     "source": "fb_platform_runner",
-                    "scraped_at": fb_scraper.pb_date(datetime.now(timezone.utc))
+                    "scraped_at": now_iso,
+                    "first_seen_at": now_iso,
+                    "last_seen_at": now_iso,
                 }
                 if dt:
                     post_record["posted_at"] = fb_scraper.pb_date(dt)
 
                 try:
-                    pb.create(post_record)
+                    created = pb.create(post_record)
                     posts_saved += 1
                     new_in_pass += 1
                     for k in keys:
                         known[k] = post_record.get("posted_at", "")
+                    try:
+                        run_mgr.session.post(f"{PB_URL}/api/collections/post_observations/records", json={
+                            "post_id": created.get("id", fb_id or temp_id),
+                            "actor_type": args.actor_type or "facebook_group_scraper",
+                            "run_id": args.run_id,
+                            "batch_id": args.batch_id or "",
+                            "group_id": gid,
+                            "observed_at": now_iso,
+                            "is_new_post": True,
+                        }, timeout=5)
+                    except Exception:
+                        pass
                     run_mgr.log("INFO", f"Saved post {posts_saved}/{args.post_limit} | Author: {author} | Post ID: {fb_id or ('temp:' + temp_id[:8])}")
                     run_mgr.update_run(scraped_count=posts_saved)
                 except Exception as ex:

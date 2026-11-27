@@ -1,0 +1,249 @@
+---
+import DashboardLayout from "../layouts/DashboardLayout.astro";
+---
+
+<DashboardLayout title="Facebook Cron Scraper (Actor 3)" activeNav="actors">
+  <div class="max-w-7xl mx-auto space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#262938]">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+          <span>Facebook Cron Scraper</span>
+          <span class="text-xs bg-purple-500/15 text-purple-400 font-mono px-2 py-0.5 rounded border border-purple-500/30">Actor 3</span>
+        </h1>
+        <p class="text-xs sm:text-sm text-gray-400 mt-0.5">Continuous incremental scraping using local CSV, isolated cron_posts DB, and 30m completion-based interval.</p>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="cron-auth-btn" class="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">Authenticate Account</button>
+        <button id="cron-start-btn" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Start Cron Scraper</button>
+        <button id="cron-resume-btn" class="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">Resume</button>
+        <button id="cron-stop-btn" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
+      </div>
+    </div>
+
+    <!-- Live Status Cards -->
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
+        <div class="text-[11px] text-gray-400 uppercase font-semibold">Status</div>
+        <div class="text-lg font-bold text-white mt-1 font-mono" id="cron-status">IDLE</div>
+      </div>
+      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
+        <div class="text-[11px] text-gray-400 uppercase font-semibold">Auth Status</div>
+        <div class="text-lg font-bold text-blue-400 mt-1 font-mono" id="cron-auth-status">unknown</div>
+      </div>
+      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
+        <div class="text-[11px] text-gray-400 uppercase font-semibold">Current Batch</div>
+        <div class="text-lg font-bold text-[#FF7629] mt-1 font-mono" id="cron-batch">#0</div>
+      </div>
+      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
+        <div class="text-[11px] text-gray-400 uppercase font-semibold">Progress</div>
+        <div class="text-lg font-bold text-white mt-1 font-mono" id="cron-progress">0 / 0</div>
+      </div>
+      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
+        <div class="text-[11px] text-gray-400 uppercase font-semibold">Next Batch</div>
+        <div class="text-lg font-bold text-emerald-400 mt-1 font-mono" id="cron-countdown">--:--</div>
+      </div>
+    </div>
+
+    <!-- Local CSV & Configuration -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="bg-[#1b1e2b] p-4 sm:p-5 rounded-xl border border-[#262938] space-y-3 text-xs">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-white">Local CSV Group Source (Read-Only)</h3>
+          <button id="reload-csv-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-white font-semibold">Reload Local CSV</button>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono bg-[#12141c] p-3 rounded-lg border border-[#262938]">
+          <div><span class="text-gray-500 block">File</span><span class="text-white" id="csv-file">-</span></div>
+          <div><span class="text-gray-500 block">Valid</span><span class="text-emerald-400" id="csv-valid">0</span></div>
+          <div><span class="text-gray-500 block">Invalid</span><span class="text-rose-400" id="csv-invalid">0</span></div>
+          <div><span class="text-gray-500 block">Duplicates</span><span class="text-amber-400" id="csv-dup">0</span></div>
+        </div>
+        <div id="csv-groups-list" class="max-h-40 overflow-y-auto bg-[#12141c] p-2.5 rounded-lg border border-[#262938] space-y-1 font-mono text-[11px] text-gray-300">Loading...</div>
+      </div>
+
+      <div class="bg-[#1b1e2b] p-4 sm:p-5 rounded-xl border border-[#262938] space-y-4 text-xs">
+        <h3 class="text-sm font-semibold text-white">Cron Configuration</h3>
+        <form id="cron-config-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-gray-400 mb-1">Initial Posts / Group</label>
+            <input type="number" id="cfg-initial" value="10" min="1" max="50" class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="block text-gray-400 mb-1">Delay After Completion (Min)</label>
+            <input type="number" id="cfg-delay" value="30" min="1" class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-2 text-white" />
+          </div>
+          <div class="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
+            <label class="flex items-center gap-2 text-gray-300"><input type="checkbox" id="cfg-csv" class="rounded bg-gray-900" /> Auto-Export CSV</label>
+            <label class="flex items-center gap-2 text-gray-300"><input type="checkbox" id="cfg-json" class="rounded bg-gray-900" /> Auto-Export JSON</label>
+            <button type="submit" class="ml-auto px-4 py-2 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white font-semibold">Save Configuration</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Live Execution Console -->
+    <div class="bg-[#12141c] rounded-xl border border-[#262938] overflow-hidden flex flex-col h-72">
+      <div class="p-3 bg-[#181a24] border-b border-[#262938] flex items-center justify-between">
+        <span class="text-xs font-semibold text-white font-mono">Live Cron Execution Console (cron_logs)</span>
+        <span class="text-[11px] text-gray-400 font-mono" id="cron-log-batch-label">-</span>
+      </div>
+      <div id="cron-logs-container" class="flex-1 p-3 font-mono text-xs overflow-y-auto space-y-1 text-gray-300">
+        <div class="text-gray-500 italic">Waiting for cron batch logs...</div>
+      </div>
+    </div>
+
+    <!-- Batch History -->
+    <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-hidden">
+      <div class="p-4 border-b border-[#262938] flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-white">Cron Batch History (cron_batches)</h3>
+        <div class="space-x-3 text-xs">
+          <a href="http://127.0.0.1:4000/api/cron/posts/export?format=csv" class="text-[#FF7629] hover:underline">Export All CSV</a>
+          <a href="http://127.0.0.1:4000/api/cron/posts/export?format=json" class="text-blue-400 hover:underline">Export All JSON</a>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs min-w-[720px]">
+          <thead class="bg-[#161822] text-gray-400 uppercase font-semibold border-b border-[#262938]">
+            <tr>
+              <th class="py-3 px-4">Batch</th>
+              <th class="py-3 px-4">Mode</th>
+              <th class="py-3 px-4">Status</th>
+              <th class="py-3 px-4">Groups (OK/Fail)</th>
+              <th class="py-3 px-4">New Posts</th>
+              <th class="py-3 px-4">Dups (Cron/X)</th>
+              <th class="py-3 px-4 text-right">Export</th>
+            </tr>
+          </thead>
+          <tbody id="cron-batches-body" class="divide-y divide-[#262938] text-gray-300">
+            <tr><td colspan="7" class="py-8 text-center text-gray-500">Loading batches...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let nextRunIso: string | null = null;
+
+    async function loadCsv() {
+      const r = await fetch("http://127.0.0.1:4000/api/cron/groups");
+      if (!r.ok) return;
+      const d = await r.json();
+      document.getElementById("csv-file")!.innerText = d.filename || "-";
+      document.getElementById("csv-valid")!.innerText = String(d.validCount || 0);
+      document.getElementById("csv-invalid")!.innerText = String(d.invalidCount || 0);
+      document.getElementById("csv-dup")!.innerText = String(d.duplicateCount || 0);
+      document.getElementById("csv-groups-list")!.innerHTML = (d.groups || []).map((g: any, i: number) => `<div>${i + 1}. ${g.group_name} (${g.group_id})</div>`).join("");
+    }
+
+    async function refreshStatus() {
+      const r = await fetch("http://127.0.0.1:4000/api/cron/status");
+      if (!r.ok) return;
+      const { config, latestBatch } = await r.json();
+      const st = config.status || "IDLE";
+      document.getElementById("cron-status")!.innerText = st;
+      document.getElementById("cron-auth-status")!.innerText = config.authentication_status || "unknown";
+      document.getElementById("cron-batch")!.innerText = `#${config.current_batch_number || 0}`;
+      nextRunIso = config.next_run_at || null;
+
+      const startBtn = document.getElementById("cron-start-btn") as HTMLButtonElement;
+      const resumeBtn = document.getElementById("cron-resume-btn") as HTMLButtonElement;
+      const stopBtn = document.getElementById("cron-stop-btn") as HTMLButtonElement;
+      if (startBtn && resumeBtn && stopBtn) {
+        startBtn.disabled = st === "RUNNING" || st === "WAITING";
+        resumeBtn.disabled = st === "RUNNING" || st === "IDLE";
+        stopBtn.disabled = st === "IDLE" || st === "STOPPED";
+        [startBtn, resumeBtn, stopBtn].forEach((b) => {
+          b.classList.toggle("opacity-40", b.disabled);
+          b.classList.toggle("cursor-not-allowed", b.disabled);
+        });
+      }
+      if (latestBatch) {
+        document.getElementById("cron-progress")!.innerText = `${latestBatch.completed_groups || 0} / ${latestBatch.total_groups || 0}`;
+        document.getElementById("cron-log-batch-label")!.innerText = `Batch #${latestBatch.batch_number}`;
+        const lr = await fetch(`http://127.0.0.1:4000/api/cron/batches/${latestBatch.id}/logs`);
+        if (lr.ok) {
+          const ld = await lr.json();
+          const box = document.getElementById("cron-logs-container")!;
+          const items = (ld.items || []).slice(0, 60).reverse();
+          if (items.length > 0) {
+            box.innerHTML = items.map((l: any) => `<div><span class="text-gray-500">[${new Date(l.timestamp).toLocaleTimeString()}]</span> <span class="${l.log_level === 'ERROR' ? 'text-rose-400' : l.log_level === 'WARN' ? 'text-amber-400' : 'text-blue-400'}">[${l.log_level}]</span> <span class="text-gray-400">[${l.group_id}]</span> ${l.message}</div>`).join("");
+            box.scrollTop = box.scrollHeight;
+          }
+        }
+      }
+    }
+
+    async function loadBatches() {
+      const r = await fetch("http://127.0.0.1:4000/api/cron/batches");
+      if (!r.ok) return;
+      const d = await r.json();
+      const tbody = document.getElementById("cron-batches-body")!;
+      const items = d.items || [];
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-gray-500">No cron batches yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = items.map((b: any) => `
+        <tr class="hover:bg-[#202330]">
+          <td class="py-3 px-4 font-mono font-semibold text-white">Batch #${b.batch_number}</td>
+          <td class="py-3 px-4 capitalize">${b.collection_mode}</td>
+          <td class="py-3 px-4">${b.status}</td>
+          <td class="py-3 px-4 font-mono">${b.successful_groups || 0} / ${b.failed_groups || 0}</td>
+          <td class="py-3 px-4 font-mono text-emerald-400">${b.new_posts || 0}</td>
+          <td class="py-3 px-4 font-mono">${b.cron_duplicates || 0} / ${b.cross_actor_duplicates || 0}</td>
+          <td class="py-3 px-4 text-right space-x-2">
+            <a href="http://127.0.0.1:4000/api/cron/posts/export?batchId=${b.id}&format=csv" class="text-[#FF7629] hover:underline">CSV</a>
+            <a href="http://127.0.0.1:4000/api/cron/posts/export?batchId=${b.id}&format=json" class="text-blue-400 hover:underline">JSON</a>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    setInterval(() => {
+      const st = document.getElementById("cron-status")!.innerText;
+      if (st === "RUNNING") { document.getElementById("cron-countdown")!.innerText = "After batch"; return; }
+      if (!nextRunIso) { document.getElementById("cron-countdown")!.innerText = "--:--"; return; }
+      const diff = Math.max(0, Math.floor((new Date(nextRunIso).getTime() - Date.now()) / 1000));
+      document.getElementById("cron-countdown")!.innerText = `${String(Math.floor(diff / 60)).padStart(2, "0")}:${String(diff % 60).padStart(2, "0")}`;
+    }, 1000);
+    setInterval(() => { refreshStatus(); loadBatches(); }, 4000);
+
+    document.getElementById("reload-csv-btn")?.addEventListener("click", loadCsv);
+    document.getElementById("cron-auth-btn")?.addEventListener("click", async () => {
+      await fetch("http://127.0.0.1:4000/api/cron/authenticate", { method: "POST" });
+      refreshStatus();
+    });
+    document.getElementById("cron-start-btn")?.addEventListener("click", async () => {
+      await fetch("http://127.0.0.1:4000/api/cron/start", { method: "POST" });
+      refreshStatus();
+    });
+    document.getElementById("cron-resume-btn")?.addEventListener("click", async () => {
+      await fetch("http://127.0.0.1:4000/api/cron/resume", { method: "POST" });
+      refreshStatus();
+    });
+    document.getElementById("cron-stop-btn")?.addEventListener("click", async () => {
+      await fetch("http://127.0.0.1:4000/api/cron/stop", { method: "POST" });
+      refreshStatus();
+    });
+    document.getElementById("cron-config-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await fetch("http://127.0.0.1:4000/api/cron/config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          initial_posts_per_group: parseInt((document.getElementById("cfg-initial") as HTMLInputElement).value) || 10,
+          delay_minutes: parseInt((document.getElementById("cfg-delay") as HTMLInputElement).value) || 30,
+          auto_export_csv: (document.getElementById("cfg-csv") as HTMLInputElement).checked,
+          auto_export_json: (document.getElementById("cfg-json") as HTMLInputElement).checked,
+        }),
+      });
+      refreshStatus();
+    });
+
+    loadCsv();
+    refreshStatus();
+    loadBatches();
+  </script>
+</DashboardLayout>
+
