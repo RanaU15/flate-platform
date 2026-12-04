@@ -104,9 +104,21 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
 
     <!-- Tab 3: City Analytics -->
     <section id="tab-cities" class="a3-panel hidden space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-white">Facebook Group Posts — City-wise Analytics (PocketBase)</h3>
+        <button id="cities-refresh-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-xs text-white font-semibold">Refresh Cities</button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs" id="cities-kpis"></div>
       <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
-        <h3 class="text-sm font-semibold text-white mb-3">Facebook Group Posts — City-wise Distribution</h3>
         <div id="cities-list" class="space-y-2 text-xs">Loading...</div>
+      </div>
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">City</th><th class="p-3">Total Posts</th><th class="p-3">Today</th><th class="p-3">Yesterday</th><th class="p-3">Last 7d</th><th class="p-3">Last 30d</th><th class="p-3">Groups</th><th class="p-3">%</th></tr>
+          </thead>
+          <tbody id="cities-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
+        </table>
       </div>
     </section>
 
@@ -383,30 +395,125 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     if (info) info.textContent = `Page ${d.page || 1} (${d.totalItems || 0} total)`;
   }
 
-  async function loadCities() {
-    const counts: Record<string, number> = {};
+  const CITY_RULES: [string, string][] = [
+    ["bangalore", "Bangalore"], ["bengaluru", "Bangalore"], ["blr", "Bangalore"],
+    ["mumbai", "Mumbai"], ["bombay", "Mumbai"], ["navi mumbai", "Mumbai"], ["thane", "Mumbai"],
+    ["hyderabad", "Hyderabad"], ["hyd", "Hyderabad"],
+    ["pune", "Pune"],
+    ["new delhi", "Delhi NCR"], ["delhi", "Delhi NCR"], ["ncr", "Delhi NCR"], ["gurgaon", "Delhi NCR"], ["gurugram", "Delhi NCR"], ["noida", "Delhi NCR"], ["ghaziabad", "Delhi NCR"], ["faridabad", "Delhi NCR"],
+    ["chennai", "Chennai"], ["madras", "Chennai"],
+    ["kolkata", "Kolkata"], ["calcutta", "Kolkata"],
+    ["ahmedabad", "Ahmedabad"], ["jaipur", "Jaipur"], ["chandigarh", "Chandigarh"], ["kochi", "Kochi"], ["goa", "Goa"],
+  ];
+
+  function detectCity(p: any): string {
+    const primary = `${p.city_name || ""} ${p.location || ""} ${p.group_name || ""} ${p.group_url || ""}`.toLowerCase();
+    for (const [kw, city] of CITY_RULES) {
+      if (primary.includes(kw)) return city;
+    }
+    const body = (p.body || "").slice(0, 400).toLowerCase();
+    for (const [kw, city] of CITY_RULES) {
+      if (body.includes(kw)) return city;
+    }
+    return "Unknown";
+  }
+
+  let cachedCitiesData: any = null;
+
+  async function loadCities(force = false) {
+    const el = document.getElementById("cities-list");
+    const tb = document.getElementById("cities-tbody");
+    const kpiEl = document.getElementById("cities-kpis");
+    if (cachedCitiesData && !force) {
+      renderCities(cachedCitiesData);
+      return;
+    }
+    if (el) el.innerHTML = `<div class="text-gray-400">Fetching Facebook group posts from PocketBase...</div>`;
+
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(Date.now() + istOffsetMs);
+    const todayStr = istNow.toISOString().slice(0, 10);
+    const yestStr = new Date(istNow.getTime() - 86400000).toISOString().slice(0, 10);
+    const d7Ms = Date.now() - 7 * 86400000;
+    const d30Ms = Date.now() - 30 * 86400000;
+
+    const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: Set<string> }> = {};
+    let totalPosts = 0;
     let page = 1;
     let totalPages = 1;
-    while (page <= totalPages && page <= 20) {
-      const r = await fetch(`${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}`);
+
+    while (page <= totalPages && page <= 25) {
+      if (el) el.innerHTML = `<div class="text-gray-400">Loading PocketBase page ${page} of ${totalPages}...</div>`;
+      const r = await fetchWithTimeout(
+        `${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}&fields=id,created,city_name,location,group_name,group_url,group_id,body`,
+        12000
+      );
+      if (!r.ok) throw new Error(`PocketBase HTTP ${r.status}`);
       const d = await r.json();
       totalPages = d.totalPages || 1;
       for (const p of (d.items || [])) {
-        const c = p.city_name || "Unknown";
-        counts[c] = (counts[c] || 0) + 1;
+        totalPosts++;
+        const city = detectCity(p);
+        if (!map[city]) map[city] = { city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: new Set() };
+        const entry = map[city];
+        entry.total++;
+        const createdMs = new Date(p.created).getTime();
+        const istDay = new Date(createdMs + istOffsetMs).toISOString().slice(0, 10);
+        if (istDay === todayStr) entry.today++;
+        else if (istDay === yestStr) entry.yest++;
+        if (createdMs >= d7Ms) entry.d7++;
+        if (createdMs >= d30Ms) entry.d30++;
+        if (p.group_id || p.group_name) entry.groups.add(p.group_id || p.group_name);
       }
       page++;
     }
-    const items = Object.entries(counts).map(([city, saved]) => ({ city, saved })).sort((a, b) => b.saved - a.saved);
-    const el = document.getElementById("cities-list");
-    const max = Math.max(1, ...items.map((c) => c.saved));
-    if (el) {
-      el.innerHTML = items.map((c) => `
-        <div class="flex items-center gap-3">
-          <div class="w-28 text-gray-200 font-semibold">${c.city}</div>
-          <div class="flex-1 bg-[#12141c] rounded h-4 overflow-hidden"><div class="bg-[#FF7629] h-full" style="width:${Math.round((c.saved / max) * 100)}%"></div></div>
-          <div class="w-28 text-right font-mono text-gray-300">${c.saved} posts</div>
-        </div>`).join("") || `<div class="text-gray-500">No city data</div>`;
+
+    const items = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.size })).sort((a, b) => b.total - a.total);
+    cachedCitiesData = { totalPosts, items };
+    renderCities(cachedCitiesData);
+
+    function renderCities(data: { totalPosts: number; items: any[] }) {
+      const { totalPosts: tot, items: list } = data;
+      const topCity = list.find((c) => c.city !== "Unknown")?.city || "-";
+      const unknownCnt = list.find((c) => c.city === "Unknown")?.total || 0;
+      const totToday = list.reduce((s, c) => s + c.today, 0);
+      if (kpiEl) {
+        kpiEl.innerHTML = `
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Total Group Posts</div><div class="text-lg font-bold text-white font-mono">${tot}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Identifiable Cities</div><div class="text-lg font-bold text-[#FF7629] font-mono">${list.filter((c) => c.city !== "Unknown").length}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Top City (Today: ${totToday})</div><div class="text-lg font-bold text-emerald-400 font-mono">${topCity}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Unknown City Posts</div><div class="text-lg font-bold text-gray-300 font-mono">${unknownCnt}</div></div>`;
+      }
+      const max = Math.max(1, ...list.map((c) => c.total));
+      if (el) {
+        el.innerHTML = list.map((c) => `
+          <div class="flex items-center gap-3 cursor-pointer hover:bg-[#222536] p-1 rounded" data-city-filter="${c.city}">
+            <div class="w-28 text-gray-200 font-semibold">${c.city}</div>
+            <div class="flex-1 bg-[#12141c] rounded h-4 overflow-hidden"><div class="bg-[#FF7629] h-full" style="width:${Math.round((c.total / max) * 100)}%"></div></div>
+            <div class="w-32 text-right font-mono text-gray-300">${c.total} (${tot ? Math.round((c.total / tot) * 100) : 0}%)</div>
+          </div>`).join("") || `<div class="text-gray-500">No city data</div>`;
+      }
+      if (tb) {
+        tb.innerHTML = list.map((c) => `
+          <tr class="hover:bg-[#222536] cursor-pointer" data-city-filter="${c.city}">
+            <td class="p-3 font-semibold text-white">${c.city}</td>
+            <td class="p-3 font-mono text-[#FF7629]">${c.total}</td>
+            <td class="p-3 font-mono text-emerald-400">${c.today}</td>
+            <td class="p-3 font-mono">${c.yest}</td>
+            <td class="p-3 font-mono">${c.d7}</td>
+            <td class="p-3 font-mono">${c.d30}</td>
+            <td class="p-3 font-mono">${c.groupCount}</td>
+            <td class="p-3 font-mono">${tot ? ((c.total / tot) * 100).toFixed(1) : 0}%</td>
+          </tr>`).join("");
+      }
+      document.querySelectorAll("[data-city-filter]").forEach((node) => {
+        node.addEventListener("click", () => {
+          const city = (node as HTMLElement).dataset.cityFilter || "";
+          const searchEl = document.getElementById("posts-search") as HTMLInputElement | null;
+          if (searchEl && city !== "Unknown") searchEl.value = city;
+          (document.querySelector('[data-tab="posts"]') as HTMLElement)?.click();
+        });
+      });
     }
   }
 
@@ -512,6 +619,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   }
 
   document.getElementById("refresh-all-btn")?.addEventListener("click", () => loadTab(currentTab));
+  document.getElementById("cities-refresh-btn")?.addEventListener("click", () => loadCities(true));
   document.getElementById("logs-refresh-btn")?.addEventListener("click", loadLogs);
   document.getElementById("posts-search-btn")?.addEventListener("click", () => { postsPage = 1; loadPosts(); });
   document.getElementById("posts-prev")?.addEventListener("click", () => { if (postsPage > 1) { postsPage--; loadPosts(); } });
