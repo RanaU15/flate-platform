@@ -109,12 +109,23 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
           <h3 class="text-sm font-semibold text-white">Facebook Group Posts — City-wise Analytics (PocketBase)</h3>
           <p class="text-[11px] text-gray-400" id="cities-cache-status">Ready</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="cities-date-filter" class="bg-[#12141c] border border-[#2d3143] rounded-lg px-2.5 py-1 text-xs text-white">
+            <option value="all">All Time</option>
+            <option value="today">Today (IST)</option>
+            <option value="yesterday">Yesterday (IST)</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="30d">Last 30 Days</option>
+            <option value="month">This Month</option>
+            <option value="custom">Custom Range</option>
+          </select>
+          <input id="cities-date-from" type="date" class="hidden bg-[#12141c] border border-[#2d3143] rounded-lg px-2 py-1 text-xs text-white" />
+          <input id="cities-date-to" type="date" class="hidden bg-[#12141c] border border-[#2d3143] rounded-lg px-2 py-1 text-xs text-white" />
           <button id="cities-refresh-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-xs text-white font-semibold">Refresh Cities</button>
           <button id="cities-recalc-btn" class="px-3 py-1 rounded bg-[#FF7629]/20 hover:bg-[#FF7629]/30 text-xs text-[#FF7629] font-semibold">Full Recalculate</button>
         </div>
       </div>
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs" id="cities-kpis"></div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs" id="cities-kpis"></div>
       <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
         <div id="cities-list" class="space-y-2 text-xs">Loading...</div>
       </div>
@@ -477,7 +488,32 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     } catch {}
   }
 
-  let cachedCitiesData: any = null;
+  function getDateRangeBounds(): { startMs: number; endMs: number } {
+    const mode = (document.getElementById("cities-date-filter") as HTMLSelectElement)?.value || "all";
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(Date.now() + istOffsetMs);
+    const todayStartUtc = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs;
+    if (mode === "today") return { startMs: todayStartUtc, endMs: Infinity };
+    if (mode === "yesterday") return { startMs: todayStartUtc - 86400000, endMs: todayStartUtc };
+    if (mode === "7d") return { startMs: Date.now() - 7 * 86400000, endMs: Infinity };
+    if (mode === "30d") return { startMs: Date.now() - 30 * 86400000, endMs: Infinity };
+    if (mode === "month") {
+      const monthStartUtc = Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), 1) - istOffsetMs;
+      return { startMs: monthStartUtc, endMs: Infinity };
+    }
+    if (mode === "custom") {
+      const f = (document.getElementById("cities-date-from") as HTMLInputElement)?.value;
+      const t = (document.getElementById("cities-date-to") as HTMLInputElement)?.value;
+      const startMs = f ? new Date(`${f}T00:00:00+05:30`).getTime() : 0;
+      const endMs = t ? new Date(`${t}T23:59:59+05:30`).getTime() : Infinity;
+      return { startMs, endMs };
+    }
+    return { startMs: 0, endMs: Infinity };
+  }
+
+  let cachedCitiesRecords: { id: string; city: string; group: string; url: string; ms: number }[] = [];
+  let cachedLastCreated = "";
+  let cachedExpectedTotal = 0;
 
   async function loadCities(forceFull = false) {
     const el = document.getElementById("cities-list");
@@ -485,103 +521,132 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     const kpiEl = document.getElementById("cities-kpis");
     const statusEl = document.getElementById("cities-cache-status");
 
-    if (!forceFull) {
-      const stored = cachedCitiesData || (await idbGet("cities_v1"));
-      if (stored) {
-        cachedCitiesData = stored;
-        renderCities(stored);
-        if (statusEl) statusEl.textContent = `Cached (${new Date(stored.updatedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}) — checking for new posts...`;
+    if (!forceFull && cachedCitiesRecords.length === 0) {
+      const stored = await idbGet("cities_v2");
+      if (stored?.records?.length && stored.complete) {
+        cachedCitiesRecords = stored.records;
+        cachedLastCreated = stored.lastCreated || "";
+        cachedExpectedTotal = stored.expectedTotal || stored.records.length;
+        renderCitiesFromRecords();
+        if (statusEl) statusEl.textContent = `Cached ${cachedCitiesRecords.length} posts — checking for new posts...`;
       }
     }
 
-    const istOffsetMs = 5.5 * 60 * 60 * 1000;
-    const istNow = new Date(Date.now() + istOffsetMs);
-    const todayStr = istNow.toISOString().slice(0, 10);
-    const yestStr = new Date(istNow.getTime() - 86400000).toISOString().slice(0, 10);
-    const d7Ms = Date.now() - 7 * 86400000;
-    const d30Ms = Date.now() - 30 * 86400000;
-
-    const lastCreated = !forceFull && cachedCitiesData?.lastCreated ? cachedCitiesData.lastCreated : "";
+    const lastCreated = !forceFull && cachedLastCreated ? cachedLastCreated : "";
     const filterStr = lastCreated
       ? `group_url != "" && created > "${lastCreated.replace("T", " ").slice(0, 19)}"`
       : 'group_url != ""';
 
     const firstUrl = `${PB_URL}/api/collections/posts/records?page=1&perPage=500&sort=-created&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
-    const r1 = await fetchWithTimeout(firstUrl, 12000);
+    const r1 = await fetchWithTimeout(firstUrl, 15000);
     if (!r1.ok) throw new Error(`PocketBase HTTP ${r1.status}`);
     const d1 = await r1.json();
+    const expectedNew = d1.totalItems || 0;
     const totalPages = Math.min(d1.totalPages || 1, 100);
 
-    if (lastCreated && (d1.items || []).length === 0) {
-      if (statusEl) statusEl.textContent = `Up to date (${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
+    if (lastCreated && expectedNew === 0) {
+      if (statusEl) statusEl.textContent = `Up to date (${cachedCitiesRecords.length} posts, ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
       return;
     }
 
-    const allItems: any[] = [...(d1.items || [])];
+    if (forceFull || !lastCreated) {
+      cachedCitiesRecords = [];
+      cachedExpectedTotal = expectedNew;
+    } else {
+      cachedExpectedTotal += expectedNew;
+    }
+
+    const seenIds = new Set(cachedCitiesRecords.map((r) => r.id));
+    const addItems = (items: any[]) => {
+      for (const p of items) {
+        if (seenIds.has(p.id)) continue;
+        seenIds.add(p.id);
+        cachedCitiesRecords.push({
+          id: p.id,
+          city: detectCity(p),
+          group: p.group_name || p.group_url || "Unknown Group",
+          url: p.group_url || "",
+          ms: new Date(p.created).getTime(),
+        });
+      }
+    };
+
+    addItems(d1.items || []);
     const concurrency = 2;
     for (let p = 2; p <= totalPages; p += concurrency) {
       const batch = [];
       for (let k = p; k < p + concurrency && k <= totalPages; k++) {
         const u = `${PB_URL}/api/collections/posts/records?page=${k}&perPage=500&sort=-created&skipTotal=1&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
-        batch.push(fetchWithTimeout(u, 20000).then((r) => r.json()));
+        batch.push(fetchWithTimeout(u, 25000).then((r) => r.json()));
       }
-      if (statusEl) statusEl.textContent = `Fetching pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages}...`;
+      if (statusEl) statusEl.textContent = `Fetching pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages} (${cachedCitiesRecords.length}/${cachedExpectedTotal} posts)...`;
       const results = await Promise.allSettled(batch);
       for (const res of results) {
-        if (res.status === "fulfilled" && res.value?.items) {
-          allItems.push(...res.value.items);
+        if (res.status === "fulfilled" && res.value?.items) addItems(res.value.items);
+      }
+      renderCitiesFromRecords();
+    }
+
+    const isComplete = cachedCitiesRecords.length >= cachedExpectedTotal * 0.98;
+    const newestCreated = d1.items?.[0]?.created || cachedLastCreated || "";
+    if (isComplete) {
+      cachedLastCreated = newestCreated;
+      await idbSet("cities_v2", { records: cachedCitiesRecords, lastCreated: newestCreated, expectedTotal: cachedExpectedTotal, complete: true, updatedAt: new Date().toISOString() });
+    }
+    renderCitiesFromRecords();
+    if (statusEl) statusEl.textContent = `${isComplete ? "Complete" : "Partial"}: ${cachedCitiesRecords.length} / ${cachedExpectedTotal} posts (${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
+
+    function renderCitiesFromRecords() {
+      const istOffsetMs = 5.5 * 60 * 60 * 1000;
+      const istNow = new Date(Date.now() + istOffsetMs);
+      const todayStr = istNow.toISOString().slice(0, 10);
+      const yestStr = new Date(istNow.getTime() - 86400000).toISOString().slice(0, 10);
+      const d7Ms = Date.now() - 7 * 86400000;
+      const d30Ms = Date.now() - 30 * 86400000;
+      const { startMs, endMs } = getDateRangeBounds();
+
+      let allTimeToday = 0, allTimeYest = 0;
+      const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: Set<string> }> = {};
+      const unknownGroups: Record<string, { name: string; url: string; count: number }> = {};
+      let filteredTotal = 0;
+
+      for (const rec of cachedCitiesRecords) {
+        const istDay = new Date(rec.ms + istOffsetMs).toISOString().slice(0, 10);
+        if (istDay === todayStr) allTimeToday++;
+        else if (istDay === yestStr) allTimeYest++;
+        if (rec.ms < startMs || rec.ms > endMs) continue;
+
+        filteredTotal++;
+        if (rec.city === "Unknown") {
+          if (!unknownGroups[rec.group]) unknownGroups[rec.group] = { name: rec.group, url: rec.url, count: 0 };
+          unknownGroups[rec.group].count++;
         }
+        if (!map[rec.city]) map[rec.city] = { city: rec.city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: new Set() };
+        const entry = map[rec.city];
+        entry.total++;
+        if (istDay === todayStr) entry.today++;
+        else if (istDay === yestStr) entry.yest++;
+        if (rec.ms >= d7Ms) entry.d7++;
+        if (rec.ms >= d30Ms) entry.d30++;
+        if (rec.group) entry.groups.add(rec.group);
       }
-    }
 
-    const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: string[] }> =
-      !forceFull && cachedCitiesData?.map ? JSON.parse(JSON.stringify(cachedCitiesData.map)) : {};
-    const unknownGroups: Record<string, { name: string; url: string; count: number }> =
-      !forceFull && cachedCitiesData?.unknownGroups ? JSON.parse(JSON.stringify(cachedCitiesData.unknownGroups)) : {};
-    let totalPosts = !forceFull && cachedCitiesData?.totalPosts ? cachedCitiesData.totalPosts : 0;
-
-    for (const p of allItems) {
-      totalPosts++;
-      const city = detectCity(p);
-      if (city === "Unknown") {
-        const gk = p.group_name || p.group_url || "Unknown Group";
-        if (!unknownGroups[gk]) unknownGroups[gk] = { name: p.group_name || gk, url: p.group_url || "", count: 0 };
-        unknownGroups[gk].count++;
-      }
-      if (!map[city]) map[city] = { city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: [] };
-      const entry = map[city];
-      entry.total++;
-      const createdMs = new Date(p.created).getTime();
-      const istDay = new Date(createdMs + istOffsetMs).toISOString().slice(0, 10);
-      if (istDay === todayStr) entry.today++;
-      else if (istDay === yestStr) entry.yest++;
-      if (createdMs >= d7Ms) entry.d7++;
-      if (createdMs >= d30Ms) entry.d30++;
-      const gName = p.group_name || p.group_url;
-      if (gName && !entry.groups.includes(gName)) entry.groups.push(gName);
-    }
-
-    const items = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.length })).sort((a, b) => b.total - a.total);
-    const unknownList = Object.values(unknownGroups).sort((a, b) => b.count - a.count);
-    const newestCreated = allItems[0]?.created || lastCreated || "";
-    cachedCitiesData = { totalPosts, items, unknownList, map, unknownGroups, lastCreated: newestCreated, updatedAt: new Date().toISOString() };
-    await idbSet("cities_v1", cachedCitiesData);
-    renderCities(cachedCitiesData);
-    if (statusEl) statusEl.textContent = `Updated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`;
-
-    function renderCities(data: { totalPosts: number; items: any[]; unknownList: any[] }) {
-      const { totalPosts: tot, items: list, unknownList: uList } = data;
-      const topCity = list.find((c) => c.city !== "Unknown")?.city || "-";
+      const list = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.size })).sort((a, b) => b.total - a.total);
+      const uList = Object.values(unknownGroups).sort((a, b) => b.count - a.count);
+      const top = list.find((c) => c.city !== "Unknown");
       const unknownCnt = list.find((c) => c.city === "Unknown")?.total || 0;
-      const classifiedCnt = tot - unknownCnt;
-      const covPct = tot ? ((classifiedCnt / tot) * 100).toFixed(1) : "0.0";
-      const totToday = list.reduce((s, c) => s + c.today, 0);
+      const classifiedCnt = filteredTotal - unknownCnt;
+      const covPct = filteredTotal ? ((classifiedCnt / filteredTotal) * 100).toFixed(1) : "0.0";
+
       if (kpiEl) {
         kpiEl.innerHTML = `
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Total Group Posts</div><div class="text-lg font-bold text-white font-mono">${tot}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">All-Time Posts</div><div class="text-lg font-bold text-white font-mono">${cachedCitiesRecords.length}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Today (IST)</div><div class="text-lg font-bold text-emerald-400 font-mono">${allTimeToday}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Yesterday (IST)</div><div class="text-lg font-bold text-gray-200 font-mono">${allTimeYest}</div></div>
           <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Classified (${covPct}%)</div><div class="text-lg font-bold text-emerald-400 font-mono">${classifiedCnt}</div></div>
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Top City (Today: ${totToday})</div><div class="text-lg font-bold text-[#FF7629] font-mono">${topCity}</div></div>
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Unknown Posts</div><div class="text-lg font-bold text-gray-300 font-mono">${unknownCnt}</div></div>`;
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Unknown</div><div class="text-lg font-bold text-amber-400 font-mono">${unknownCnt}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Total Cities</div><div class="text-lg font-bold text-white font-mono">${list.filter((c) => c.city !== "Unknown").length}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Top City</div><div class="text-sm font-bold text-[#FF7629] font-mono">${top ? `${top.city} (${top.total})` : "-"}</div></div>`;
       }
       const uEl = document.getElementById("unknown-groups-list");
       if (uEl) {
@@ -595,7 +660,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
           <div class="flex items-center gap-3 cursor-pointer hover:bg-[#222536] p-1 rounded" data-city-filter="${c.city}">
             <div class="w-28 text-gray-200 font-semibold">${c.city}</div>
             <div class="flex-1 bg-[#12141c] rounded h-4 overflow-hidden"><div class="bg-[#FF7629] h-full" style="width:${Math.round((c.total / max) * 100)}%"></div></div>
-            <div class="w-32 text-right font-mono text-gray-300">${c.total} (${tot ? Math.round((c.total / tot) * 100) : 0}%)</div>
+            <div class="w-32 text-right font-mono text-gray-300">${c.total} (${filteredTotal ? Math.round((c.total / filteredTotal) * 100) : 0}%)</div>
           </div>`).join("") || `<div class="text-gray-500">No city data</div>`;
       }
       if (tb) {
@@ -608,7 +673,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
             <td class="p-3 font-mono">${c.d7}</td>
             <td class="p-3 font-mono">${c.d30}</td>
             <td class="p-3 font-mono">${c.groupCount}</td>
-            <td class="p-3 font-mono">${tot ? ((c.total / tot) * 100).toFixed(1) : 0}%</td>
+            <td class="p-3 font-mono">${filteredTotal ? ((c.total / filteredTotal) * 100).toFixed(1) : 0}%</td>
           </tr>`).join("");
       }
       document.querySelectorAll("[data-city-filter]").forEach((node) => {
@@ -726,6 +791,14 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   document.getElementById("refresh-all-btn")?.addEventListener("click", () => loadTab(currentTab));
   document.getElementById("cities-refresh-btn")?.addEventListener("click", () => loadCities(false));
   document.getElementById("cities-recalc-btn")?.addEventListener("click", () => loadCities(true));
+  document.getElementById("cities-date-filter")?.addEventListener("change", (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    document.getElementById("cities-date-from")?.classList.toggle("hidden", val !== "custom");
+    document.getElementById("cities-date-to")?.classList.toggle("hidden", val !== "custom");
+    if (cachedCitiesRecords.length) loadCities(false);
+  });
+  document.getElementById("cities-date-from")?.addEventListener("change", () => { if (cachedCitiesRecords.length) loadCities(false); });
+  document.getElementById("cities-date-to")?.addEventListener("change", () => { if (cachedCitiesRecords.length) loadCities(false); });
   document.getElementById("logs-refresh-btn")?.addEventListener("click", loadLogs);
   document.getElementById("posts-search-btn")?.addEventListener("click", () => { postsPage = 1; loadPosts(); });
   document.getElementById("posts-prev")?.addEventListener("click", () => { if (postsPage > 1) { postsPage--; loadPosts(); } });
