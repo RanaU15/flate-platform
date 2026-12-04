@@ -120,6 +120,10 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
           <tbody id="cities-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
         </table>
       </div>
+      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
+        <h4 class="text-xs font-semibold text-gray-300 mb-2">Unidentified (Unknown) Groups</h4>
+        <div id="unknown-groups-list" class="text-xs text-gray-400 space-y-1 max-h-48 overflow-y-auto font-mono"></div>
+      </div>
     </section>
 
     <!-- Tab 4: Facebook Groups -->
@@ -395,27 +399,63 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     if (info) info.textContent = `Page ${d.page || 1} (${d.totalItems || 0} total)`;
   }
 
-  const CITY_RULES: [string, string][] = [
-    ["bangalore", "Bangalore"], ["bengaluru", "Bangalore"], ["blr", "Bangalore"],
-    ["mumbai", "Mumbai"], ["bombay", "Mumbai"], ["navi mumbai", "Mumbai"], ["thane", "Mumbai"],
-    ["hyderabad", "Hyderabad"], ["hyd", "Hyderabad"],
-    ["pune", "Pune"],
-    ["new delhi", "Delhi NCR"], ["delhi", "Delhi NCR"], ["ncr", "Delhi NCR"], ["gurgaon", "Delhi NCR"], ["gurugram", "Delhi NCR"], ["noida", "Delhi NCR"], ["ghaziabad", "Delhi NCR"], ["faridabad", "Delhi NCR"],
-    ["chennai", "Chennai"], ["madras", "Chennai"],
-    ["kolkata", "Kolkata"], ["calcutta", "Kolkata"],
-    ["ahmedabad", "Ahmedabad"], ["jaipur", "Jaipur"], ["chandigarh", "Chandigarh"], ["kochi", "Kochi"], ["goa", "Goa"],
+  const CITY_RULES: [RegExp, string][] = [
+    [/\bnavi\s*mumbai\b/i, "Navi Mumbai"],
+    [/\bgreater\s*noida\b/i, "Greater Noida"],
+    [/\b(bengaluru|bangalore|banglore|blr)\b/i, "Bengaluru"],
+    [/\bthane\b/i, "Thane"],
+    [/\b(mumbai|bombay)\b/i, "Mumbai"],
+    [/\b(hyderabad|secunderabad|hyd)\b/i, "Hyderabad"],
+    [/\b(pune|poona)\b/i, "Pune"],
+    [/\b(gurugram|gurgaon)\b/i, "Gurugram"],
+    [/\bnoida\b/i, "Noida"],
+    [/\bfaridabad\b/i, "Faridabad"],
+    [/\bghaziabad\b/i, "Ghaziabad"],
+    [/\bdelhi\s*ncr\b|\bncr\b/i, "Delhi NCR"],
+    [/\b(new\s*delhi|delhi)\b/i, "Delhi"],
+    [/\b(chennai|madras)\b/i, "Chennai"],
+    [/\b(kolkata|calcutta)\b/i, "Kolkata"],
+    [/\b(ahmedabad|amdavad)\b/i, "Ahmedabad"],
+    [/\b(vadodara|baroda)\b/i, "Vadodara"],
+    [/\b(kochi|cochin)\b/i, "Kochi"],
+    [/\bjaipur\b/i, "Jaipur"],
+    [/\bchandigarh\b/i, "Chandigarh"],
+    [/\bmohali\b/i, "Mohali"],
+    [/\bpanchkula\b/i, "Panchkula"],
+    [/\bindore\b/i, "Indore"],
+    [/\bsurat\b/i, "Surat"],
+    [/\brajkot\b/i, "Rajkot"],
+    [/\blucknow\b/i, "Lucknow"],
+    [/\bbhopal\b/i, "Bhopal"],
+    [/\bnagpur\b/i, "Nagpur"],
+    [/\bnashik\b/i, "Nashik"],
+    [/\bgoa\b/i, "Goa"],
   ];
 
+  const groupCityCache = new Map<string, string>();
+
+  function matchCityText(text: string): string | null {
+    const norm = text.replace(/[._\-/]+/g, " ");
+    for (const [re, city] of CITY_RULES) {
+      if (re.test(norm)) return city;
+    }
+    return null;
+  }
+
   function detectCity(p: any): string {
-    const primary = `${p.city_name || ""} ${p.location || ""} ${p.group_name || ""} ${p.group_url || ""}`.toLowerCase();
-    for (const [kw, city] of CITY_RULES) {
-      if (primary.includes(kw)) return city;
+    const gKey = p.group_id || p.group_url || p.group_name || "";
+    if (gKey && groupCityCache.has(gKey)) return groupCityCache.get(gKey)!;
+
+    const fromGroup = matchCityText(`${p.group_name || ""} ${p.group_url || ""}`);
+    if (fromGroup) {
+      if (gKey) groupCityCache.set(gKey, fromGroup);
+      return fromGroup;
     }
-    const body = (p.body || "").slice(0, 400).toLowerCase();
-    for (const [kw, city] of CITY_RULES) {
-      if (body.includes(kw)) return city;
-    }
-    return "Unknown";
+    const fromMeta = matchCityText(`${p.city_name || ""} ${p.location || ""}`);
+    if (fromMeta) return fromMeta;
+
+    const fromBody = matchCityText((p.body || "").slice(0, 400));
+    return fromBody || "Unknown";
   }
 
   let cachedCitiesData: any = null;
@@ -442,7 +482,9 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     let page = 1;
     let totalPages = 1;
 
-    while (page <= totalPages && page <= 25) {
+    const unknownGroups: Record<string, { name: string; url: string; count: number }> = {};
+
+    while (page <= totalPages && page <= 100) {
       if (el) el.innerHTML = `<div class="text-gray-400">Loading PocketBase page ${page} of ${totalPages}...</div>`;
       const r = await fetchWithTimeout(
         `${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}&fields=id,created,city_name,location,group_name,group_url,group_id,body`,
@@ -454,6 +496,11 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       for (const p of (d.items || [])) {
         totalPosts++;
         const city = detectCity(p);
+        if (city === "Unknown") {
+          const gk = p.group_name || p.group_url || "Unknown Group";
+          if (!unknownGroups[gk]) unknownGroups[gk] = { name: p.group_name || gk, url: p.group_url || "", count: 0 };
+          unknownGroups[gk].count++;
+        }
         if (!map[city]) map[city] = { city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: new Set() };
         const entry = map[city];
         entry.total++;
@@ -469,20 +516,29 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     }
 
     const items = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.size })).sort((a, b) => b.total - a.total);
-    cachedCitiesData = { totalPosts, items };
+    const unknownList = Object.values(unknownGroups).sort((a, b) => b.count - a.count);
+    cachedCitiesData = { totalPosts, items, unknownList };
     renderCities(cachedCitiesData);
 
-    function renderCities(data: { totalPosts: number; items: any[] }) {
-      const { totalPosts: tot, items: list } = data;
+    function renderCities(data: { totalPosts: number; items: any[]; unknownList: any[] }) {
+      const { totalPosts: tot, items: list, unknownList: uList } = data;
       const topCity = list.find((c) => c.city !== "Unknown")?.city || "-";
       const unknownCnt = list.find((c) => c.city === "Unknown")?.total || 0;
+      const classifiedCnt = tot - unknownCnt;
+      const covPct = tot ? ((classifiedCnt / tot) * 100).toFixed(1) : "0.0";
       const totToday = list.reduce((s, c) => s + c.today, 0);
       if (kpiEl) {
         kpiEl.innerHTML = `
           <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Total Group Posts</div><div class="text-lg font-bold text-white font-mono">${tot}</div></div>
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Identifiable Cities</div><div class="text-lg font-bold text-[#FF7629] font-mono">${list.filter((c) => c.city !== "Unknown").length}</div></div>
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Top City (Today: ${totToday})</div><div class="text-lg font-bold text-emerald-400 font-mono">${topCity}</div></div>
-          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Unknown City Posts</div><div class="text-lg font-bold text-gray-300 font-mono">${unknownCnt}</div></div>`;
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Classified (${covPct}%)</div><div class="text-lg font-bold text-emerald-400 font-mono">${classifiedCnt}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Top City (Today: ${totToday})</div><div class="text-lg font-bold text-[#FF7629] font-mono">${topCity}</div></div>
+          <div class="bg-[#1b1e2b] p-3 rounded-xl border border-[#262938]"><div class="text-gray-400">Unknown Posts</div><div class="text-lg font-bold text-gray-300 font-mono">${unknownCnt}</div></div>`;
+      }
+      const uEl = document.getElementById("unknown-groups-list");
+      if (uEl) {
+        uEl.innerHTML = uList.length
+          ? uList.map((u) => `<div>${u.count} posts — <span class="text-gray-200">${u.name}</span> (${u.url})</div>`).join("")
+          : `<div class="text-emerald-400">All groups classified!</div>`;
       }
       const max = Math.max(1, ...list.map((c) => c.total));
       if (el) {
