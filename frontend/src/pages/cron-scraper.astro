@@ -1,254 +1,456 @@
 ---
 import DashboardLayout from "../layouts/DashboardLayout.astro";
+const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000";
 ---
 
-<DashboardLayout title="Facebook Cron Scraper (Actor 3)" activeNav="actors">
-  <div class="max-w-7xl mx-auto space-y-6">
+<DashboardLayout title="Actor 3 — Server Cron Scraper" activeNav="actors">
+  <div class="max-w-7xl mx-auto space-y-5" id="actor3-root" data-api-url={cronApiUrl}>
     <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#262938]">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#262938]">
       <div>
         <h1 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-          <span>Facebook Cron Scraper</span>
-          <span class="text-xs bg-purple-500/15 text-purple-400 font-mono px-2 py-0.5 rounded border border-purple-500/30">Actor 3</span>
+          <span>Server Cron Scraper</span>
+          <span class="text-xs bg-[#FF7629]/15 text-[#FF7629] font-mono px-2 py-0.5 rounded border border-[#FF7629]/30">Actor 3</span>
+          <span id="hdr-status-badge" class="text-xs bg-gray-700/40 text-gray-300 font-mono px-2 py-0.5 rounded">LOADING</span>
         </h1>
-        <p class="text-xs sm:text-sm text-gray-400 mt-0.5">Continuous incremental scraping using local CSV, isolated cron_posts DB, and 30m completion-based interval.</p>
+        <p class="text-xs text-gray-400 mt-1">Real-time VPS monitoring, SQLite operational state, and PocketBase ingestion for 111 Facebook groups.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
-        <button id="cron-auth-btn" class="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">Authenticate Account</button>
-        <button id="cron-start-btn" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Start Cron Scraper</button>
-        <button id="cron-resume-btn" class="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">Resume</button>
-        <button id="cron-stop-btn" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
+        <button data-action="start" class="ctrl-btn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Start</button>
+        <button data-action="resume" class="ctrl-btn px-3 py-1.5 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white text-xs font-semibold transition">Resume</button>
+        <button data-action="pause" class="ctrl-btn px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">Pause</button>
+        <button data-action="stop" class="ctrl-btn px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
+        <button id="refresh-all-btn" class="px-3 py-1.5 rounded-lg bg-[#252838] hover:bg-[#2f3346] text-gray-200 text-xs font-semibold transition">Refresh</button>
       </div>
     </div>
 
-    <!-- Live Status Cards -->
-    <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
-        <div class="text-[11px] text-gray-400 uppercase font-semibold">Status</div>
-        <div class="text-lg font-bold text-white mt-1 font-mono" id="cron-status">IDLE</div>
-      </div>
-      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
-        <div class="text-[11px] text-gray-400 uppercase font-semibold">Auth Status</div>
-        <div class="text-lg font-bold text-blue-400 mt-1 font-mono" id="cron-auth-status">unknown</div>
-      </div>
-      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
-        <div class="text-[11px] text-gray-400 uppercase font-semibold">Current Batch</div>
-        <div class="text-lg font-bold text-[#FF7629] mt-1 font-mono" id="cron-batch">#0</div>
-      </div>
-      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
-        <div class="text-[11px] text-gray-400 uppercase font-semibold">Progress</div>
-        <div class="text-lg font-bold text-white mt-1 font-mono" id="cron-progress">0 / 0</div>
-      </div>
-      <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]">
-        <div class="text-[11px] text-gray-400 uppercase font-semibold">Next Batch</div>
-        <div class="text-lg font-bold text-emerald-400 mt-1 font-mono" id="cron-countdown">--:--</div>
-      </div>
+    <!-- Navigation Tabs -->
+    <div class="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-[#262938] text-xs font-medium" id="a3-tabs">
+      <button data-tab="overview" class="a3-tab px-3 py-2 rounded-lg bg-[#FF7629] text-white whitespace-nowrap">Overview</button>
+      <button data-tab="posts" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Posts / Dataset</button>
+      <button data-tab="cities" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">City Analytics</button>
+      <button data-tab="groups" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Facebook Groups</button>
+      <button data-tab="batches" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Cron Batch History</button>
+      <button data-tab="failures" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Failed Groups</button>
+      <button data-tab="pending" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Pending Posts</button>
+      <button data-tab="logs" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Live Logs</button>
+      <button data-tab="auth" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Authentication</button>
+      <button data-tab="health" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Server Health</button>
+      <button data-tab="settings" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Settings</button>
     </div>
 
-    <!-- Local CSV & Configuration -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="bg-[#1b1e2b] p-4 sm:p-5 rounded-xl border border-[#262938] space-y-3 text-xs">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-semibold text-white">Local CSV Group Source (Read-Only)</h3>
-          <button id="reload-csv-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-white font-semibold">Reload Local CSV</button>
+    <!-- Tab 1: Overview -->
+    <section id="tab-overview" class="a3-panel space-y-5">
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" id="kpi-grid">
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Total Saved (PB)</div><div class="text-xl font-bold text-emerald-400 mt-1 font-mono" id="kpi-total-saved">-</div></div>
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Saved Today</div><div class="text-xl font-bold text-white mt-1 font-mono" id="kpi-saved-today">-</div></div>
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Current Batch Saved</div><div class="text-xl font-bold text-[#FF7629] mt-1 font-mono" id="kpi-batch-saved">-</div></div>
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Pending Queue</div><div class="text-xl font-bold text-amber-400 mt-1 font-mono" id="kpi-pending">-</div></div>
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Group Progress</div><div class="text-xl font-bold text-white mt-1 font-mono" id="kpi-progress">-</div></div>
+        <div class="bg-[#1b1e2b] p-3.5 rounded-xl border border-[#262938]"><div class="text-[11px] text-gray-400">Success Rate</div><div class="text-xl font-bold text-blue-400 mt-1 font-mono" id="kpi-success-rate">-</div></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] space-y-2 text-xs">
+          <h3 class="text-sm font-semibold text-white">Live Worker Status</h3>
+          <div class="grid grid-cols-2 gap-2 font-mono bg-[#12141c] p-3 rounded-lg border border-[#262938]">
+            <div><span class="text-gray-500 block">Systemd</span><span id="live-systemd" class="text-white">-</span></div>
+            <div><span class="text-gray-500 block">Batch ID</span><span id="live-batch" class="text-[#FF7629]">-</span></div>
+            <div class="col-span-2"><span class="text-gray-500 block">Current Group</span><span id="live-group" class="text-white truncate block">-</span></div>
+            <div><span class="text-gray-500 block">Last Heartbeat</span><span id="live-hb" class="text-gray-300">-</span></div>
+            <div><span class="text-gray-500 block">Last Saved PB ID</span><span id="live-pb-id" class="text-emerald-400">-</span></div>
+          </div>
         </div>
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono bg-[#12141c] p-3 rounded-lg border border-[#262938]">
-          <div><span class="text-gray-500 block">File</span><span class="text-white" id="csv-file">-</span></div>
-          <div><span class="text-gray-500 block">Valid</span><span class="text-emerald-400" id="csv-valid">0</span></div>
-          <div><span class="text-gray-500 block">Invalid</span><span class="text-rose-400" id="csv-invalid">0</span></div>
-          <div><span class="text-gray-500 block">Duplicates</span><span class="text-amber-400" id="csv-dup">0</span></div>
-        </div>
-        <div id="csv-groups-list" class="max-h-40 overflow-y-auto bg-[#12141c] p-2.5 rounded-lg border border-[#262938] space-y-1 font-mono text-[11px] text-gray-300">Loading...</div>
-      </div>
-
-      <div class="bg-[#1b1e2b] p-4 sm:p-5 rounded-xl border border-[#262938] space-y-4 text-xs">
-        <h3 class="text-sm font-semibold text-white">Cron Configuration</h3>
-        <form id="cron-config-form" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label class="block text-gray-400 mb-1">Initial Posts / Group</label>
-            <input type="number" id="cfg-initial" value="10" min="1" max="50" class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-2 text-white" />
+        <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] space-y-2 text-xs">
+          <h3 class="text-sm font-semibold text-white">Batch Metrics</h3>
+          <div class="grid grid-cols-2 gap-2 font-mono bg-[#12141c] p-3 rounded-lg border border-[#262938]">
+            <div><span class="text-gray-500 block">Completed Batches</span><span id="kpi-batches" class="text-white">-</span></div>
+            <div><span class="text-gray-500 block">Avg Group Duration</span><span id="kpi-avg-dur" class="text-white">-</span></div>
+            <div><span class="text-gray-500 block">Duplicates (Batch)</span><span id="kpi-dup" class="text-amber-400">-</span></div>
+            <div><span class="text-gray-500 block">Failed Attempts</span><span id="kpi-failed" class="text-rose-400">-</span></div>
           </div>
-          <div>
-            <label class="block text-gray-400 mb-1">Delay After Completion (Min)</label>
-            <input type="number" id="cfg-delay" value="30" min="1" class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-2 text-white" />
-          </div>
-          <div class="sm:col-span-2 flex flex-wrap items-center gap-4 pt-1">
-            <label class="flex items-center gap-2 text-gray-300"><input type="checkbox" id="cfg-csv" class="rounded bg-gray-900" /> Auto-Export CSV</label>
-            <label class="flex items-center gap-2 text-gray-300"><input type="checkbox" id="cfg-json" class="rounded bg-gray-900" /> Auto-Export JSON</label>
-            <button type="submit" class="ml-auto px-4 py-2 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white font-semibold">Save Configuration</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <!-- Live Execution Console -->
-    <div class="bg-[#12141c] rounded-xl border border-[#262938] overflow-hidden flex flex-col h-72">
-      <div class="p-3 bg-[#181a24] border-b border-[#262938] flex items-center justify-between">
-        <span class="text-xs font-semibold text-white font-mono">Live Cron Execution Console (cron_logs)</span>
-        <span class="text-[11px] text-gray-400 font-mono" id="cron-log-batch-label">-</span>
-      </div>
-      <div id="cron-logs-container" class="flex-1 p-3 font-mono text-xs overflow-y-auto space-y-1 text-gray-300">
-        <div class="text-gray-500 italic">Waiting for cron batch logs...</div>
-      </div>
-    </div>
-
-    <!-- Batch History -->
-    <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-hidden">
-      <div class="p-4 border-b border-[#262938] flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-white">Cron Batch History (cron_batches)</h3>
-        <div class="space-x-3 text-xs">
-          <a href="http://127.0.0.1:4000/api/cron/posts/export?format=csv" class="text-[#FF7629] hover:underline">Export All CSV</a>
-          <a href="http://127.0.0.1:4000/api/cron/posts/export?format=json" class="text-blue-400 hover:underline">Export All JSON</a>
         </div>
       </div>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs min-w-[720px]">
-          <thead class="bg-[#161822] text-gray-400 uppercase font-semibold border-b border-[#262938]">
-            <tr>
-              <th class="py-3 px-4">Batch</th>
-              <th class="py-3 px-4">Mode</th>
-              <th class="py-3 px-4">Status</th>
-              <th class="py-3 px-4">Groups (OK/Fail)</th>
-              <th class="py-3 px-4">New Posts</th>
-              <th class="py-3 px-4">Dups (Cron/X)</th>
-              <th class="py-3 px-4 text-right">Export</th>
-            </tr>
+    </section>
+
+    <!-- Tab 2: Posts / Dataset -->
+    <section id="tab-posts" class="a3-panel hidden space-y-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="posts-search" type="text" placeholder="Search content, group, PB ID..." class="bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-1.5 text-xs text-white w-64" />
+        <select id="posts-sort" class="bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-1.5 text-xs text-white">
+          <option value="newest">Newest First</option>
+          <option value="oldest">Oldest First</option>
+        </select>
+        <button id="posts-search-btn" class="px-3 py-1.5 rounded-lg bg-[#FF7629] text-white text-xs font-semibold">Search</button>
+        <a id="export-csv-link" href="#" class="ml-auto px-3 py-1.5 rounded-lg bg-[#252838] text-gray-200 text-xs font-semibold hover:bg-[#2f3346]">Export CSV</a>
+        <a id="export-json-link" href="#" class="px-3 py-1.5 rounded-lg bg-[#252838] text-gray-200 text-xs font-semibold hover:bg-[#2f3346]">Export JSON</a>
+      </div>
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">#</th><th class="p-3">Group</th><th class="p-3">City</th><th class="p-3">Author</th><th class="p-3">Preview</th><th class="p-3">PB ID</th><th class="p-3">Saved At</th></tr>
           </thead>
-          <tbody id="cron-batches-body" class="divide-y divide-[#262938] text-gray-300">
-            <tr><td colspan="7" class="py-8 text-center text-gray-500">Loading batches...</td></tr>
-          </tbody>
+          <tbody id="posts-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
         </table>
       </div>
-    </div>
+      <div class="flex items-center justify-between text-xs text-gray-400">
+        <span id="posts-page-info">Page 1</span>
+        <div class="space-x-2">
+          <button id="posts-prev" class="px-3 py-1 rounded bg-[#252838] text-white">Prev</button>
+          <button id="posts-next" class="px-3 py-1 rounded bg-[#252838] text-white">Next</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: City Analytics -->
+    <section id="tab-cities" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
+        <h3 class="text-sm font-semibold text-white mb-3">Facebook Group Posts — City-wise Distribution</h3>
+        <div id="cities-list" class="space-y-2 text-xs">Loading...</div>
+      </div>
+    </section>
+
+    <!-- Tab 4: Facebook Groups -->
+    <section id="tab-groups" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">Group Name</th><th class="p-3">City</th><th class="p-3">Status</th><th class="p-3">Saved</th><th class="p-3">Last New</th><th class="p-3">Last Dup</th><th class="p-3">Pending</th></tr>
+          </thead>
+          <tbody id="groups-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 5: Cron Batch History -->
+    <section id="tab-batches" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">Batch #</th><th class="p-3">Status</th><th class="p-3">Progress</th><th class="p-3">New</th><th class="p-3">Dup</th><th class="p-3">Started</th><th class="p-3">Completed</th></tr>
+          </thead>
+          <tbody id="batches-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 6: Failed Groups -->
+    <section id="tab-failures" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">Batch</th><th class="p-3">Group</th><th class="p-3">Status</th><th class="p-3">Error</th><th class="p-3">Time</th></tr>
+          </thead>
+          <tbody id="failures-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 7: Pending Posts -->
+    <section id="tab-pending" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
+            <tr><th class="p-3">Group</th><th class="p-3">Status</th><th class="p-3">Attempts</th><th class="p-3">Last Error</th><th class="p-3">Updated</th></tr>
+          </thead>
+          <tbody id="pending-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 8: Live Logs -->
+    <section id="tab-logs" class="a3-panel hidden space-y-3">
+      <div class="flex items-center justify-between text-xs">
+        <span class="text-gray-400 font-mono">journalctl -u flate-cron-worker.service</span>
+        <button id="logs-refresh-btn" class="px-3 py-1 rounded bg-[#252838] text-white">Refresh Logs</button>
+      </div>
+      <div id="logs-box" class="bg-[#12141c] border border-[#262938] rounded-xl p-3 h-96 overflow-y-auto font-mono text-[11px] space-y-1"></div>
+    </section>
+
+    <!-- Tab 9: Authentication -->
+    <section id="tab-auth" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] text-xs space-y-2">
+        <h3 class="text-sm font-semibold text-white">Facebook Session &amp; Profile</h3>
+        <div id="auth-info" class="font-mono text-gray-300">Loading...</div>
+      </div>
+    </section>
+
+    <!-- Tab 10: Server Health -->
+    <section id="tab-health" class="a3-panel hidden space-y-4">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] text-xs space-y-2">
+          <h3 class="text-sm font-semibold text-white">VPS Resources</h3>
+          <div id="health-info" class="font-mono text-gray-300 space-y-1">Loading...</div>
+        </div>
+        <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] text-xs space-y-2">
+          <h3 class="text-sm font-semibold text-white">PocketBase Connection</h3>
+          <div id="pb-info" class="font-mono text-gray-300 space-y-1">Loading...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 11: Settings -->
+    <section id="tab-settings" class="a3-panel hidden space-y-4">
+      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938] text-xs space-y-3 max-w-xl">
+        <h3 class="text-sm font-semibold text-white">Actor 3 API Configuration</h3>
+        <div><span class="text-gray-400 block mb-1">API Base URL</span><code class="text-[#FF7629]">{cronApiUrl}</code></div>
+        <div>
+          <label class="text-gray-400 block mb-1">Admin API Key (x-api-key for Start/Stop/Resume)</label>
+          <input id="admin-key-input" type="password" placeholder="Optional x-api-key" class="w-full bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-2 text-white" />
+        </div>
+        <button id="save-key-btn" class="px-4 py-2 rounded-lg bg-[#FF7629] text-white font-semibold">Save Key in Session</button>
+      </div>
+    </section>
   </div>
-
-  <script>
-    const API_BASE = (import.meta.env.PUBLIC_API_URL || localStorage.getItem("flate_api_url") || "http://127.0.0.1:4000").replace(/\/$/, "");
-    const authHeaders = () => {
-      const k = localStorage.getItem("flate_admin_key") || "";
-      return k ? { "x-api-key": k } : {};
-    };
-    let nextRunIso: string | null = null;
-
-    async function loadCsv() {
-      const r = await fetch(`${API_BASE}/api/cron/groups`);
-      if (!r.ok) return;
-      const d = await r.json();
-      document.getElementById("csv-file")!.innerText = d.filename || "-";
-      document.getElementById("csv-valid")!.innerText = String(d.validCount || 0);
-      document.getElementById("csv-invalid")!.innerText = String(d.invalidCount || 0);
-      document.getElementById("csv-dup")!.innerText = String(d.duplicateCount || 0);
-      document.getElementById("csv-groups-list")!.innerHTML = (d.groups || []).map((g: any, i: number) => `<div>${i + 1}. ${g.group_name} (${g.group_id})</div>`).join("");
-    }
-
-    async function refreshStatus() {
-      const r = await fetch(`${API_BASE}/api/cron/status`);
-      if (!r.ok) return;
-      const { config, latestBatch } = await r.json();
-      const st = config.status || "IDLE";
-      document.getElementById("cron-status")!.innerText = st;
-      document.getElementById("cron-auth-status")!.innerText = config.authentication_status || "unknown";
-      document.getElementById("cron-batch")!.innerText = `#${config.current_batch_number || 0}`;
-      nextRunIso = config.next_run_at || null;
-
-      const startBtn = document.getElementById("cron-start-btn") as HTMLButtonElement;
-      const resumeBtn = document.getElementById("cron-resume-btn") as HTMLButtonElement;
-      const stopBtn = document.getElementById("cron-stop-btn") as HTMLButtonElement;
-      if (startBtn && resumeBtn && stopBtn) {
-        startBtn.disabled = st === "RUNNING" || st === "WAITING";
-        resumeBtn.disabled = st === "RUNNING" || st === "IDLE";
-        stopBtn.disabled = st === "IDLE" || st === "STOPPED";
-        [startBtn, resumeBtn, stopBtn].forEach((b) => {
-          b.classList.toggle("opacity-40", b.disabled);
-          b.classList.toggle("cursor-not-allowed", b.disabled);
-        });
-      }
-      if (latestBatch) {
-        document.getElementById("cron-progress")!.innerText = `${latestBatch.completed_groups || 0} / ${latestBatch.total_groups || 0}`;
-        document.getElementById("cron-log-batch-label")!.innerText = `Batch #${latestBatch.batch_number}`;
-        const lr = await fetch(`${API_BASE}/api/cron/batches/${latestBatch.id}/logs`);
-        if (lr.ok) {
-          const ld = await lr.json();
-          const box = document.getElementById("cron-logs-container")!;
-          const items = (ld.items || []).slice(0, 60).reverse();
-          if (items.length > 0) {
-            box.innerHTML = items.map((l: any) => `<div><span class="text-gray-500">[${new Date(l.timestamp).toLocaleTimeString()}]</span> <span class="${l.log_level === 'ERROR' ? 'text-rose-400' : l.log_level === 'WARN' ? 'text-amber-400' : 'text-blue-400'}">[${l.log_level}]</span> <span class="text-gray-400">[${l.group_id}]</span> ${l.message}</div>`).join("");
-            box.scrollTop = box.scrollHeight;
-          }
-        }
-      }
-    }
-
-    async function loadBatches() {
-      const r = await fetch(`${API_BASE}/api/cron/batches`);
-      if (!r.ok) return;
-      const d = await r.json();
-      const tbody = document.getElementById("cron-batches-body")!;
-      const items = d.items || [];
-      if (items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-gray-500">No cron batches yet.</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = items.map((b: any) => `
-        <tr class="hover:bg-[#202330]">
-          <td class="py-3 px-4 font-mono font-semibold text-white">Batch #${b.batch_number}</td>
-          <td class="py-3 px-4 capitalize">${b.collection_mode}</td>
-          <td class="py-3 px-4">${b.status}</td>
-          <td class="py-3 px-4 font-mono">${b.successful_groups || 0} / ${b.failed_groups || 0}</td>
-          <td class="py-3 px-4 font-mono text-emerald-400">${b.new_posts || 0}</td>
-          <td class="py-3 px-4 font-mono">${b.cron_duplicates || 0} / ${b.cross_actor_duplicates || 0}</td>
-          <td class="py-3 px-4 text-right space-x-2">
-            <a href="http://127.0.0.1:4000/api/cron/posts/export?batchId=${b.id}&format=csv" class="text-[#FF7629] hover:underline">CSV</a>
-            <a href="http://127.0.0.1:4000/api/cron/posts/export?batchId=${b.id}&format=json" class="text-blue-400 hover:underline">JSON</a>
-          </td>
-        </tr>
-      `).join("");
-    }
-
-    setInterval(() => {
-      const st = document.getElementById("cron-status")!.innerText;
-      if (st === "RUNNING") { document.getElementById("cron-countdown")!.innerText = "After batch"; return; }
-      if (!nextRunIso) { document.getElementById("cron-countdown")!.innerText = "--:--"; return; }
-      const diff = Math.max(0, Math.floor((new Date(nextRunIso).getTime() - Date.now()) / 1000));
-      document.getElementById("cron-countdown")!.innerText = `${String(Math.floor(diff / 60)).padStart(2, "0")}:${String(diff % 60).padStart(2, "0")}`;
-    }, 1000);
-    setInterval(() => { refreshStatus(); loadBatches(); }, 4000);
-
-    document.getElementById("reload-csv-btn")?.addEventListener("click", loadCsv);
-    document.getElementById("cron-auth-btn")?.addEventListener("click", async () => {
-      await fetch(`${API_BASE}/api/cron/authenticate`, { method: "POST", headers: authHeaders() });
-      refreshStatus();
-    });
-    document.getElementById("cron-start-btn")?.addEventListener("click", async () => {
-      await fetch(`${API_BASE}/api/cron/start`, { method: "POST", headers: authHeaders() });
-      refreshStatus();
-    });
-    document.getElementById("cron-resume-btn")?.addEventListener("click", async () => {
-      await fetch(`${API_BASE}/api/cron/resume`, { method: "POST", headers: authHeaders() });
-      refreshStatus();
-    });
-    document.getElementById("cron-stop-btn")?.addEventListener("click", async () => {
-      await fetch(`${API_BASE}/api/cron/stop`, { method: "POST", headers: authHeaders() });
-      refreshStatus();
-    });
-    document.getElementById("cron-config-form")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      await fetch(`${API_BASE}/api/cron/config`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({
-          initial_posts_per_group: parseInt((document.getElementById("cfg-initial") as HTMLInputElement).value) || 10,
-          delay_minutes: parseInt((document.getElementById("cfg-delay") as HTMLInputElement).value) || 30,
-          auto_export_csv: (document.getElementById("cfg-csv") as HTMLInputElement).checked,
-          auto_export_json: (document.getElementById("cfg-json") as HTMLInputElement).checked,
-        }),
-      });
-      refreshStatus();
-    });
-
-    loadCsv();
-    refreshStatus();
-    loadBatches();
-  </script>
 </DashboardLayout>
 
+<script>
+  const root = document.getElementById("actor3-root");
+  const API = root?.dataset.apiUrl || "http://127.0.0.1:4000";
+  const PB_URL = "https://findmyflat.formics.online";
+  let currentTab = "overview";
+  let postsPage = 1;
+
+  document.getElementById("export-csv-link")?.setAttribute("href", `${API}/api/cron/export?format=csv`);
+  document.getElementById("export-json-link")?.setAttribute("href", `${API}/api/cron/export?format=json`);
+
+  const savedKey = sessionStorage.getItem("a3_admin_key") || "";
+  const keyInput = document.getElementById("admin-key-input") as HTMLInputElement | null;
+  if (keyInput) keyInput.value = savedKey;
+  document.getElementById("save-key-btn")?.addEventListener("click", () => {
+    if (keyInput) sessionStorage.setItem("a3_admin_key", keyInput.value.trim());
+    alert("Saved in session.");
+  });
+
+  async function apiGet(path: string) {
+    const r = await fetch(`${API}${path}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+
+  async function apiPost(path: string) {
+    const key = sessionStorage.getItem("a3_admin_key") || "";
+    const r = await fetch(`${API}${path}`, { method: "POST", headers: key ? { "x-api-key": key } : {} });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    return data;
+  }
+
+  document.querySelectorAll(".a3-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      currentTab = (btn as HTMLElement).dataset.tab || "overview";
+      document.querySelectorAll(".a3-tab").forEach((b) => {
+        b.classList.remove("bg-[#FF7629]", "text-white");
+        b.classList.add("bg-[#1b1e2b]", "text-gray-300");
+      });
+      btn.classList.add("bg-[#FF7629]", "text-white");
+      btn.classList.remove("bg-[#1b1e2b]", "text-gray-300");
+      document.querySelectorAll(".a3-panel").forEach((p) => p.classList.add("hidden"));
+      document.getElementById(`tab-${currentTab}`)?.classList.remove("hidden");
+      loadTab(currentTab);
+    });
+  });
+
+  document.querySelectorAll(".ctrl-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const action = (btn as HTMLElement).dataset.action;
+      if (!action || !confirm(`Confirm ${action.toUpperCase()} flate-cron-worker?`)) return;
+      try {
+        const res = await apiPost(`/api/cron/${action}`);
+        alert(res.message || "Done");
+        loadOverview();
+      } catch (e: any) {
+        alert(`Error: ${e.message}`);
+      }
+    });
+  });
+
+  async function loadOverview() {
+    try {
+      const [d, s] = await Promise.all([apiGet("/api/cron/dashboard"), apiGet("/api/cron/status")]);
+      const badge = document.getElementById("hdr-status-badge");
+      if (badge) badge.textContent = d.status || "UNKNOWN";
+      const set = (id: string, val: any) => { const el = document.getElementById(id); if (el) el.textContent = String(val ?? "-"); };
+      set("kpi-total-saved", d.kpis.totalSaved);
+      set("kpi-saved-today", d.kpis.savedToday);
+      set("kpi-batch-saved", d.kpis.savedCurrentBatch);
+      set("kpi-pending", d.kpis.pendingPosts);
+      set("kpi-progress", `${d.kpis.completedGroups} / ${d.kpis.totalConfiguredGroups}`);
+      set("kpi-success-rate", `${d.kpis.successRate}%`);
+      set("kpi-batches", d.kpis.completedBatches);
+      set("kpi-avg-dur", `${d.kpis.avgGroupDurationSec}s`);
+      set("kpi-dup", d.kpis.dupCurrentBatch);
+      set("kpi-failed", d.kpis.failedGroups);
+      set("live-systemd", `${s.systemd?.active} (${s.systemd?.enabled})`);
+      set("live-batch", s.latestBatch ? `#${s.latestBatch.id} (${s.latestBatch.status})` : "-");
+      set("live-group", s.heartbeat?.current_group_name || s.heartbeat?.current_group_id || "-");
+      set("live-hb", s.heartbeat?.updated_at ? new Date(s.heartbeat.updated_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-");
+      set("live-pb-id", s.heartbeat?.last_pb_id || "-");
+    } catch {}
+  }
+
+  async function loadPosts() {
+    const q = (document.getElementById("posts-search") as HTMLInputElement)?.value.trim() || "";
+    const sort = (document.getElementById("posts-sort") as HTMLSelectElement)?.value === "oldest" ? "created" : "-created";
+    const filterParts = ['group_url != ""'];
+    if (q) {
+      const esc = q.replace(/"/g, '\\"');
+      filterParts.push(`(body ~ "${esc}" || group_name ~ "${esc}" || id ~ "${esc}")`);
+    }
+    const filter = encodeURIComponent(filterParts.join(" && "));
+    const r = await fetch(`${PB_URL}/api/collections/posts/records?page=${postsPage}&perPage=25&sort=${sort}&filter=${filter}`);
+    const d = await r.json();
+    const tb = document.getElementById("posts-tbody");
+    if (tb) {
+      tb.innerHTML = (d.items || []).map((p: any, idx: number) => `
+        <tr class="hover:bg-[#222536]">
+          <td class="p-3 font-mono">${(postsPage - 1) * 25 + idx + 1}</td>
+          <td class="p-3">${p.group_name || p.group_id || "-"}</td>
+          <td class="p-3">${p.city_name || "Unknown"}</td>
+          <td class="p-3">${p.author || "-"}</td>
+          <td class="p-3 max-w-xs truncate">${(p.body || "").slice(0, 140)}</td>
+          <td class="p-3 font-mono text-emerald-400">${p.id}</td>
+          <td class="p-3 font-mono">${new Date(p.created).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</td>
+        </tr>`).join("") || `<tr><td colspan="7" class="p-4 text-center text-gray-500">No posts found</td></tr>`;
+    }
+    const info = document.getElementById("posts-page-info");
+    if (info) info.textContent = `Page ${d.page || 1} (${d.totalItems || 0} total)`;
+  }
+
+  async function loadCities() {
+    const counts: Record<string, number> = {};
+    let page = 1;
+    let totalPages = 1;
+    while (page <= totalPages && page <= 20) {
+      const r = await fetch(`${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}`);
+      const d = await r.json();
+      totalPages = d.totalPages || 1;
+      for (const p of (d.items || [])) {
+        const c = p.city_name || "Unknown";
+        counts[c] = (counts[c] || 0) + 1;
+      }
+      page++;
+    }
+    const items = Object.entries(counts).map(([city, saved]) => ({ city, saved })).sort((a, b) => b.saved - a.saved);
+    const el = document.getElementById("cities-list");
+    const max = Math.max(1, ...items.map((c) => c.saved));
+    if (el) {
+      el.innerHTML = items.map((c) => `
+        <div class="flex items-center gap-3">
+          <div class="w-28 text-gray-200 font-semibold">${c.city}</div>
+          <div class="flex-1 bg-[#12141c] rounded h-4 overflow-hidden"><div class="bg-[#FF7629] h-full" style="width:${Math.round((c.saved / max) * 100)}%"></div></div>
+          <div class="w-28 text-right font-mono text-gray-300">${c.saved} posts</div>
+        </div>`).join("") || `<div class="text-gray-500">No city data</div>`;
+    }
+  }
+
+  async function loadGroups() {
+    const d = await apiGet("/api/cron/groups");
+    const tb = document.getElementById("groups-tbody");
+    if (tb) {
+      tb.innerHTML = d.groups.map((g: any) => `
+        <tr class="hover:bg-[#222536]">
+          <td class="p-3">${g.group_name}</td>
+          <td class="p-3">${g.city}</td>
+          <td class="p-3 font-mono">${g.last_status}</td>
+          <td class="p-3 font-mono text-emerald-400">${g.total_saved}</td>
+          <td class="p-3 font-mono">${g.last_new}</td>
+          <td class="p-3 font-mono">${g.last_dup}</td>
+          <td class="p-3 font-mono text-amber-400">${g.pending}</td>
+        </tr>`).join("");
+    }
+  }
+
+  async function loadBatches() {
+    const d = await apiGet("/api/cron/batches");
+    const tb = document.getElementById("batches-tbody");
+    if (tb) {
+      tb.innerHTML = d.items.map((b: any) => `
+        <tr class="hover:bg-[#222536]">
+          <td class="p-3 font-mono">#${b.id}</td>
+          <td class="p-3 font-mono">${b.status}</td>
+          <td class="p-3 font-mono">${b.completed_groups} / ${b.total_groups}</td>
+          <td class="p-3 font-mono text-emerald-400">${b.new_posts}</td>
+          <td class="p-3 font-mono text-amber-400">${b.dup_posts}</td>
+          <td class="p-3 font-mono">${b.started_at || "-"}</td>
+          <td class="p-3 font-mono">${b.completed_at || "-"}</td>
+        </tr>`).join("");
+    }
+  }
+
+  async function loadFailures() {
+    const d = await apiGet("/api/cron/failures");
+    const tb = document.getElementById("failures-tbody");
+    if (tb) {
+      tb.innerHTML = d.items.map((f: any) => `
+        <tr><td class="p-3 font-mono">#${f.batch_id}</td><td class="p-3">${f.group_name || f.group_id}</td><td class="p-3 text-rose-400">${f.status}</td><td class="p-3 font-mono">${f.error_message || "-"}</td><td class="p-3 font-mono">${f.finished_at || "-"}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No failures recorded</td></tr>`;
+    }
+  }
+
+  async function loadPending() {
+    const d = await apiGet("/api/cron/pending");
+    const tb = document.getElementById("pending-tbody");
+    if (tb) {
+      tb.innerHTML = d.items.map((p: any) => `
+        <tr><td class="p-3">${p.group_id}</td><td class="p-3 font-mono text-amber-400">${p.status}</td><td class="p-3 font-mono">${p.attempts}</td><td class="p-3 font-mono">${p.last_error || "-"}</td><td class="p-3 font-mono">${p.updated_at}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No pending posts</td></tr>`;
+    }
+  }
+
+  async function loadLogs() {
+    const d = await apiGet("/api/cron/logs?lines=120");
+    const box = document.getElementById("logs-box");
+    if (box) {
+      box.innerHTML = d.entries.map((e: any) => {
+        const cls = e.level === "SUCCESS" ? "text-emerald-400" : e.level === "ERROR" ? "text-rose-400" : e.level === "WARNING" ? "text-amber-400" : "text-gray-300";
+        return `<div class="${cls}">${e.line}</div>`;
+      }).join("");
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  async function loadAuth() {
+    const d = await apiGet("/api/cron/auth/status");
+    const el = document.getElementById("auth-info");
+    if (el) el.innerHTML = `Status: <span class="text-emerald-400">${d.auth_status}</span> | Profile Exists: ${d.profile_exists} | Last Checked: ${d.last_checked || "-"}`;
+  }
+
+  async function loadHealth() {
+    const [h, pb] = await Promise.all([apiGet("/api/cron/server-health"), apiGet("/api/cron/pocketbase/status")]);
+    const hel = document.getElementById("health-info");
+    if (hel) hel.innerHTML = `<div>RAM: ${h.ram.usedMb}/${h.ram.totalMb} MB (Avail ${h.ram.availableMb} MB)</div><div>Swap: ${h.swap.usedMb}/${h.swap.totalMb} MB</div><div>Disk: ${h.disk.used}/${h.disk.size} (${h.disk.usePct})</div><div>Chromium Procs: ${h.chromiumProcesses} | Worker PID: ${h.workerPid || "-"}</div>`;
+    const pbel = document.getElementById("pb-info");
+    if (pbel) pbel.innerHTML = `<div>URL: ${pb.url}</div><div>API Health: ${pb.healthOk ? "OK" : "DOWN"}</div><div>Total Saved: ${pb.totalSaved} | Pending: ${pb.pendingCount}</div><div>Last Saved ID: ${pb.lastSavedId || "-"}</div>`;
+  }
+
+  async function loadTab(tab: string) {
+    try {
+      if (tab === "overview") await loadOverview();
+      else if (tab === "posts") await loadPosts();
+      else if (tab === "cities") await loadCities();
+      else if (tab === "groups") await loadGroups();
+      else if (tab === "batches") await loadBatches();
+      else if (tab === "failures") await loadFailures();
+      else if (tab === "pending") await loadPending();
+      else if (tab === "logs") await loadLogs();
+      else if (tab === "auth") await loadAuth();
+      else if (tab === "health") await loadHealth();
+    } catch {
+      const panel = document.getElementById(`tab-${tab}`);
+      if (panel && !panel.querySelector(".vps-unavail")) {
+        const msg = document.createElement("div");
+        msg.className = "vps-unavail p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs";
+        msg.textContent = "Server API connection unavailable. Posts/Dataset and City Analytics remain available via PocketBase.";
+        panel.prepend(msg);
+      }
+    }
+  }
+
+  document.getElementById("refresh-all-btn")?.addEventListener("click", () => loadTab(currentTab));
+  document.getElementById("logs-refresh-btn")?.addEventListener("click", loadLogs);
+  document.getElementById("posts-search-btn")?.addEventListener("click", () => { postsPage = 1; loadPosts(); });
+  document.getElementById("posts-prev")?.addEventListener("click", () => { if (postsPage > 1) { postsPage--; loadPosts(); } });
+  document.getElementById("posts-next")?.addEventListener("click", () => { postsPage++; loadPosts(); });
+
+  loadOverview();
+  setInterval(() => { if (currentTab === "overview") loadOverview(); }, 10000);
+</script>
