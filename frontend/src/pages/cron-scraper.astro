@@ -104,9 +104,15 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
 
     <!-- Tab 3: City Analytics -->
     <section id="tab-cities" class="a3-panel hidden space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-white">Facebook Group Posts — City-wise Analytics (PocketBase)</h3>
-        <button id="cities-refresh-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-xs text-white font-semibold">Refresh Cities</button>
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h3 class="text-sm font-semibold text-white">Facebook Group Posts — City-wise Analytics (PocketBase)</h3>
+          <p class="text-[11px] text-gray-400" id="cities-cache-status">Ready</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="cities-refresh-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-xs text-white font-semibold">Refresh Cities</button>
+          <button id="cities-recalc-btn" class="px-3 py-1 rounded bg-[#FF7629]/20 hover:bg-[#FF7629]/30 text-xs text-[#FF7629] font-semibold">Full Recalculate</button>
+        </div>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs" id="cities-kpis"></div>
       <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
@@ -458,17 +464,55 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     return fromBody || "Unknown";
   }
 
+  function idbOpen(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("flate_actor3_analytics", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("cache");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function idbGet(key: string): Promise<any> {
+    try {
+      const db = await idbOpen();
+      return await new Promise((resolve) => {
+        const tx = db.transaction("cache", "readonly");
+        const req = tx.objectStore("cache").get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch { return null; }
+  }
+
+  async function idbSet(key: string, val: any): Promise<void> {
+    try {
+      const db = await idbOpen();
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction("cache", "readwrite");
+        tx.objectStore("cache").put(val, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch {}
+  }
+
   let cachedCitiesData: any = null;
 
-  async function loadCities(force = false) {
+  async function loadCities(forceFull = false) {
     const el = document.getElementById("cities-list");
     const tb = document.getElementById("cities-tbody");
     const kpiEl = document.getElementById("cities-kpis");
-    if (cachedCitiesData && !force) {
-      renderCities(cachedCitiesData);
-      return;
+    const statusEl = document.getElementById("cities-cache-status");
+
+    if (!forceFull) {
+      const stored = cachedCitiesData || (await idbGet("cities_v1"));
+      if (stored) {
+        cachedCitiesData = stored;
+        renderCities(stored);
+        if (statusEl) statusEl.textContent = `Cached (${new Date(stored.updatedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}) — checking for new posts...`;
+      }
     }
-    if (el) el.innerHTML = `<div class="text-gray-400">Fetching Facebook group posts from PocketBase...</div>`;
 
     const istOffsetMs = 5.5 * 60 * 60 * 1000;
     const istNow = new Date(Date.now() + istOffsetMs);
@@ -477,48 +521,69 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     const d7Ms = Date.now() - 7 * 86400000;
     const d30Ms = Date.now() - 30 * 86400000;
 
-    const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: Set<string> }> = {};
-    let totalPosts = 0;
-    let page = 1;
-    let totalPages = 1;
+    const lastCreated = !forceFull && cachedCitiesData?.lastCreated ? cachedCitiesData.lastCreated : "";
+    const filterStr = lastCreated
+      ? `group_url != "" && created > "${lastCreated.replace("T", " ").slice(0, 19)}"`
+      : 'group_url != ""';
 
-    const unknownGroups: Record<string, { name: string; url: string; count: number }> = {};
+    const firstUrl = `${PB_URL}/api/collections/posts/records?page=1&perPage=500&sort=-created&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
+    const r1 = await fetchWithTimeout(firstUrl, 12000);
+    if (!r1.ok) throw new Error(`PocketBase HTTP ${r1.status}`);
+    const d1 = await r1.json();
+    const totalPages = Math.min(d1.totalPages || 1, 100);
 
-    while (page <= totalPages && page <= 100) {
-      if (el) el.innerHTML = `<div class="text-gray-400">Loading PocketBase page ${page} of ${totalPages}...</div>`;
-      const r = await fetchWithTimeout(
-        `${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}&fields=id,created,city_name,location,group_name,group_url,group_id,body`,
-        12000
-      );
-      if (!r.ok) throw new Error(`PocketBase HTTP ${r.status}`);
-      const d = await r.json();
-      totalPages = d.totalPages || 1;
-      for (const p of (d.items || [])) {
-        totalPosts++;
-        const city = detectCity(p);
-        if (city === "Unknown") {
-          const gk = p.group_name || p.group_url || "Unknown Group";
-          if (!unknownGroups[gk]) unknownGroups[gk] = { name: p.group_name || gk, url: p.group_url || "", count: 0 };
-          unknownGroups[gk].count++;
-        }
-        if (!map[city]) map[city] = { city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: new Set() };
-        const entry = map[city];
-        entry.total++;
-        const createdMs = new Date(p.created).getTime();
-        const istDay = new Date(createdMs + istOffsetMs).toISOString().slice(0, 10);
-        if (istDay === todayStr) entry.today++;
-        else if (istDay === yestStr) entry.yest++;
-        if (createdMs >= d7Ms) entry.d7++;
-        if (createdMs >= d30Ms) entry.d30++;
-        if (p.group_id || p.group_name) entry.groups.add(p.group_id || p.group_name);
-      }
-      page++;
+    if (lastCreated && (d1.items || []).length === 0) {
+      if (statusEl) statusEl.textContent = `Up to date (${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
+      return;
     }
 
-    const items = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.size })).sort((a, b) => b.total - a.total);
+    const allItems: any[] = [...(d1.items || [])];
+    const concurrency = 4;
+    for (let p = 2; p <= totalPages; p += concurrency) {
+      const batch = [];
+      for (let k = p; k < p + concurrency && k <= totalPages; k++) {
+        const u = `${PB_URL}/api/collections/posts/records?page=${k}&perPage=500&sort=-created&skipTotal=1&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
+        batch.push(fetchWithTimeout(u, 12000).then((r) => r.json()));
+      }
+      if (statusEl) statusEl.textContent = `Fetching pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages}...`;
+      const results = await Promise.all(batch);
+      for (const res of results) allItems.push(...(res.items || []));
+    }
+
+    const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: string[] }> =
+      !forceFull && cachedCitiesData?.map ? JSON.parse(JSON.stringify(cachedCitiesData.map)) : {};
+    const unknownGroups: Record<string, { name: string; url: string; count: number }> =
+      !forceFull && cachedCitiesData?.unknownGroups ? JSON.parse(JSON.stringify(cachedCitiesData.unknownGroups)) : {};
+    let totalPosts = !forceFull && cachedCitiesData?.totalPosts ? cachedCitiesData.totalPosts : 0;
+
+    for (const p of allItems) {
+      totalPosts++;
+      const city = detectCity(p);
+      if (city === "Unknown") {
+        const gk = p.group_name || p.group_url || "Unknown Group";
+        if (!unknownGroups[gk]) unknownGroups[gk] = { name: p.group_name || gk, url: p.group_url || "", count: 0 };
+        unknownGroups[gk].count++;
+      }
+      if (!map[city]) map[city] = { city, total: 0, today: 0, yest: 0, d7: 0, d30: 0, groups: [] };
+      const entry = map[city];
+      entry.total++;
+      const createdMs = new Date(p.created).getTime();
+      const istDay = new Date(createdMs + istOffsetMs).toISOString().slice(0, 10);
+      if (istDay === todayStr) entry.today++;
+      else if (istDay === yestStr) entry.yest++;
+      if (createdMs >= d7Ms) entry.d7++;
+      if (createdMs >= d30Ms) entry.d30++;
+      const gName = p.group_name || p.group_url;
+      if (gName && !entry.groups.includes(gName)) entry.groups.push(gName);
+    }
+
+    const items = Object.values(map).map((m) => ({ ...m, groupCount: m.groups.length })).sort((a, b) => b.total - a.total);
     const unknownList = Object.values(unknownGroups).sort((a, b) => b.count - a.count);
-    cachedCitiesData = { totalPosts, items, unknownList };
+    const newestCreated = allItems[0]?.created || lastCreated || "";
+    cachedCitiesData = { totalPosts, items, unknownList, map, unknownGroups, lastCreated: newestCreated, updatedAt: new Date().toISOString() };
+    await idbSet("cities_v1", cachedCitiesData);
     renderCities(cachedCitiesData);
+    if (statusEl) statusEl.textContent = `Updated ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`;
 
     function renderCities(data: { totalPosts: number; items: any[]; unknownList: any[] }) {
       const { totalPosts: tot, items: list, unknownList: uList } = data;
@@ -675,7 +740,8 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   }
 
   document.getElementById("refresh-all-btn")?.addEventListener("click", () => loadTab(currentTab));
-  document.getElementById("cities-refresh-btn")?.addEventListener("click", () => loadCities(true));
+  document.getElementById("cities-refresh-btn")?.addEventListener("click", () => loadCities(false));
+  document.getElementById("cities-recalc-btn")?.addEventListener("click", () => loadCities(true));
   document.getElementById("logs-refresh-btn")?.addEventListener("click", loadLogs);
   document.getElementById("posts-search-btn")?.addEventListener("click", () => { postsPage = 1; loadPosts(); });
   document.getElementById("posts-prev")?.addEventListener("click", () => { if (postsPage > 1) { postsPage--; loadPosts(); } });
