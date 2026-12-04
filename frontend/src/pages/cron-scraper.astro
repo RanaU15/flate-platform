@@ -514,87 +514,133 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   let cachedCitiesRecords: { id: string; city: string; group: string; url: string; ms: number }[] = [];
   let cachedLastCreated = "";
   let cachedExpectedTotal = 0;
+  let citiesSyncRunning = false;
+
+  async function fetchJsonWithRetry(url: string, retries = 3): Promise<any> {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const r = await fetchWithTimeout(url, 30000);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return await r.json();
+      } catch (e) {
+        if (attempt === retries) throw e;
+        await new Promise((res) => setTimeout(res, 1000 * Math.pow(2, attempt)));
+      }
+    }
+  }
 
   async function loadCities(forceFull = false) {
+    if (citiesSyncRunning) return;
+    citiesSyncRunning = true;
     const el = document.getElementById("cities-list");
     const tb = document.getElementById("cities-tbody");
     const kpiEl = document.getElementById("cities-kpis");
     const statusEl = document.getElementById("cities-cache-status");
 
-    if (!forceFull && cachedCitiesRecords.length === 0) {
-      const stored = await idbGet("cities_v2");
-      if (stored?.records?.length && stored.complete) {
-        cachedCitiesRecords = stored.records;
-        cachedLastCreated = stored.lastCreated || "";
-        cachedExpectedTotal = stored.expectedTotal || stored.records.length;
-        renderCitiesFromRecords();
-        if (statusEl) statusEl.textContent = `Cached ${cachedCitiesRecords.length} posts — checking for new posts...`;
+    try {
+      if (!forceFull && cachedCitiesRecords.length === 0) {
+        const stored = await idbGet("cities_v3");
+        if (stored?.records?.length) {
+          cachedCitiesRecords = stored.records;
+          cachedLastCreated = stored.lastCreated || "";
+          cachedExpectedTotal = stored.expectedTotal || stored.records.length;
+          renderCitiesFromRecords();
+          if (statusEl) {
+            statusEl.textContent = stored.complete
+              ? `Cached ${cachedCitiesRecords.length} posts — checking for new posts...`
+              : `Resuming partial cache (${cachedCitiesRecords.length} / ${cachedExpectedTotal})...`;
+          }
+        }
       }
-    }
 
-    const lastCreated = !forceFull && cachedLastCreated ? cachedLastCreated : "";
-    const filterStr = lastCreated
-      ? `group_url != "" && created > "${lastCreated.replace("T", " ").slice(0, 19)}"`
-      : 'group_url != ""';
+      const storedState = !forceFull ? await idbGet("cities_v3") : null;
+      const resumePage = !forceFull && storedState && !storedState.complete && storedState.nextPage ? storedState.nextPage : 1;
+      const isIncremental = !forceFull && storedState?.complete && cachedLastCreated;
+      const filterStr = isIncremental
+        ? `group_url != "" && created > "${cachedLastCreated.replace("T", " ").slice(0, 19)}"`
+        : 'group_url != ""';
 
-    const firstUrl = `${PB_URL}/api/collections/posts/records?page=1&perPage=500&sort=-created&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
-    const r1 = await fetchWithTimeout(firstUrl, 15000);
-    if (!r1.ok) throw new Error(`PocketBase HTTP ${r1.status}`);
-    const d1 = await r1.json();
-    const expectedNew = d1.totalItems || 0;
-    const totalPages = Math.min(d1.totalPages || 1, 100);
+      const firstUrl = `${PB_URL}/api/collections/posts/records?page=1&perPage=500&sort=-created&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
+      const d1 = await fetchJsonWithRetry(firstUrl, 2);
+      const expectedNew = d1.totalItems || 0;
+      const totalPages = d1.totalPages || 1;
 
-    if (lastCreated && expectedNew === 0) {
-      if (statusEl) statusEl.textContent = `Up to date (${cachedCitiesRecords.length} posts, ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
-      return;
-    }
+      if (isIncremental && expectedNew === 0) {
+        if (statusEl) statusEl.textContent = `Up to date (${cachedCitiesRecords.length} posts, ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
+        return;
+      }
 
-    if (forceFull || !lastCreated) {
-      cachedCitiesRecords = [];
-      cachedExpectedTotal = expectedNew;
-    } else {
-      cachedExpectedTotal += expectedNew;
-    }
+      if (forceFull) {
+        cachedCitiesRecords = [];
+        cachedLastCreated = "";
+        cachedExpectedTotal = expectedNew;
+      } else if (isIncremental) {
+        cachedExpectedTotal += expectedNew;
+      } else {
+        cachedExpectedTotal = expectedNew;
+      }
 
-    const seenIds = new Set(cachedCitiesRecords.map((r) => r.id));
-    const addItems = (items: any[]) => {
-      for (const p of items) {
-        if (seenIds.has(p.id)) continue;
-        seenIds.add(p.id);
-        cachedCitiesRecords.push({
-          id: p.id,
-          city: detectCity(p),
-          group: p.group_name || p.group_url || "Unknown Group",
-          url: p.group_url || "",
-          ms: new Date(p.created).getTime(),
+      const seenIds = new Set(cachedCitiesRecords.map((r) => r.id));
+      const addItems = (items: any[]) => {
+        for (const p of items) {
+          if (seenIds.has(p.id)) continue;
+          seenIds.add(p.id);
+          cachedCitiesRecords.push({
+            id: p.id,
+            city: detectCity(p),
+            group: p.group_name || p.group_url || "Unknown Group",
+            url: p.group_url || "",
+            ms: new Date(p.created).getTime(),
+          });
+        }
+      };
+
+      if (resumePage === 1) {
+        addItems(d1.items || []);
+        if (!cachedLastCreated && d1.items?.[0]?.created) cachedLastCreated = d1.items[0].created;
+        renderCitiesFromRecords();
+      }
+
+      const startPage = Math.max(2, resumePage);
+      const concurrency = 2;
+      for (let p = startPage; p <= totalPages; p += concurrency) {
+        const batch = [];
+        for (let k = p; k < p + concurrency && k <= totalPages; k++) {
+          const u = `${PB_URL}/api/collections/posts/records?page=${k}&perPage=500&sort=-created&skipTotal=1&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
+          batch.push(fetchJsonWithRetry(u, 3));
+        }
+        const pct = Math.min(100, Math.round((cachedCitiesRecords.length / Math.max(1, cachedExpectedTotal)) * 100));
+        if (statusEl) statusEl.textContent = `Syncing pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages} (${cachedCitiesRecords.length}/${cachedExpectedTotal}, ${pct}%)...`;
+        const results = await Promise.allSettled(batch);
+        for (const res of results) {
+          if (res.status === "fulfilled" && res.value?.items) addItems(res.value.items);
+        }
+        renderCitiesFromRecords();
+        await idbSet("cities_v3", {
+          records: cachedCitiesRecords,
+          lastCreated: cachedLastCreated,
+          expectedTotal: cachedExpectedTotal,
+          nextPage: p + concurrency,
+          complete: false,
+          updatedAt: new Date().toISOString(),
         });
       }
-    };
 
-    addItems(d1.items || []);
-    const concurrency = 2;
-    for (let p = 2; p <= totalPages; p += concurrency) {
-      const batch = [];
-      for (let k = p; k < p + concurrency && k <= totalPages; k++) {
-        const u = `${PB_URL}/api/collections/posts/records?page=${k}&perPage=500&sort=-created&skipTotal=1&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
-        batch.push(fetchWithTimeout(u, 25000).then((r) => r.json()));
-      }
-      if (statusEl) statusEl.textContent = `Fetching pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages} (${cachedCitiesRecords.length}/${cachedExpectedTotal} posts)...`;
-      const results = await Promise.allSettled(batch);
-      for (const res of results) {
-        if (res.status === "fulfilled" && res.value?.items) addItems(res.value.items);
-      }
-      renderCitiesFromRecords();
-    }
-
-    const isComplete = cachedCitiesRecords.length >= cachedExpectedTotal * 0.98;
-    const newestCreated = d1.items?.[0]?.created || cachedLastCreated || "";
-    if (isComplete) {
+      const newestCreated = d1.items?.[0]?.created || cachedLastCreated || "";
       cachedLastCreated = newestCreated;
-      await idbSet("cities_v2", { records: cachedCitiesRecords, lastCreated: newestCreated, expectedTotal: cachedExpectedTotal, complete: true, updatedAt: new Date().toISOString() });
+      await idbSet("cities_v3", {
+        records: cachedCitiesRecords,
+        lastCreated: newestCreated,
+        expectedTotal: cachedExpectedTotal,
+        nextPage: totalPages + 1,
+        complete: true,
+        updatedAt: new Date().toISOString(),
+      });
+      renderCitiesFromRecords();
+      if (statusEl) statusEl.textContent = `Complete: ${cachedCitiesRecords.length} posts (${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
+    } finally {
+      citiesSyncRunning = false;
     }
-    renderCitiesFromRecords();
-    if (statusEl) statusEl.textContent = `${isComplete ? "Complete" : "Partial"}: ${cachedCitiesRecords.length} / ${cachedExpectedTotal} posts (${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })})`;
 
     function renderCitiesFromRecords() {
       const istOffsetMs = 5.5 * 60 * 60 * 1000;
@@ -806,4 +852,5 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
 
   loadOverview();
   setInterval(() => { if (currentTab === "overview") loadOverview(); }, 10000);
+  setInterval(() => { if (currentTab === "cities") loadCities(false); }, 45000);
 </script>
