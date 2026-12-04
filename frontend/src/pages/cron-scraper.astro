@@ -302,42 +302,22 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     const set = (id: string, val: any) => { const el = document.getElementById(id); if (el) el.textContent = String(val ?? "-"); };
     const badge = document.getElementById("hdr-status-badge");
 
-    // 1. Load PocketBase Facebook Group Posts statistics independently
+    // 1. Load PocketBase Facebook Group Posts statistics via fast perPage=1 count queries
     try {
-      const now = new Date();
       const istOffsetMs = 5.5 * 60 * 60 * 1000;
-      const istNow = new Date(now.getTime() + istOffsetMs);
-      const todayStr = istNow.toISOString().slice(0, 10);
-      const yestStr = new Date(istNow.getTime() - 86400000).toISOString().slice(0, 10);
+      const istNow = new Date(Date.now() + istOffsetMs);
+      const todayIstStartUtc = new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs)
+        .toISOString().replace("T", " ").slice(0, 19);
 
-      let page = 1;
-      let totalPages = 1;
-      let totalGroupPosts = 0;
-      let savedToday = 0;
-      let savedYest = 0;
-      const cities = new Set<string>();
-      const groups = new Set<string>();
-      let latestTs = "";
-
-      while (page <= totalPages && page <= 10) {
-        const r = await fetchWithTimeout(`${PB_URL}/api/collections/posts/records?page=${page}&perPage=500&sort=-created&filter=${encodeURIComponent('group_url != ""')}`, 10000);
-        const d = await r.json();
-        if (page === 1) totalGroupPosts = d.totalItems || 0;
-        totalPages = d.totalPages || 1;
-        for (const p of (d.items || [])) {
-          if (!latestTs && p.created) latestTs = p.created;
-          const istDay = new Date(new Date(p.created).getTime() + istOffsetMs).toISOString().slice(0, 10);
-          if (istDay === todayStr) savedToday++;
-          else if (istDay === yestStr) savedYest++;
-          if (p.city_name) cities.add(p.city_name);
-          if (p.group_name || p.group_id) groups.add(p.group_name || p.group_id);
-        }
-        page++;
-      }
-
-      set("kpi-total-saved", totalGroupPosts);
-      set("kpi-saved-today", savedToday);
-      set("kpi-progress", `${groups.size} groups / ${cities.size} cities`);
+      const [rTot, rToday, rLatest] = await Promise.all([
+        fetchWithTimeout(`${PB_URL}/api/collections/posts/records?page=1&perPage=1&fields=id&filter=${encodeURIComponent('group_url != ""')}`, 8000),
+        fetchWithTimeout(`${PB_URL}/api/collections/posts/records?page=1&perPage=1&fields=id&filter=${encodeURIComponent(`group_url != "" && created >= "${todayIstStartUtc}"`)}`, 8000),
+        fetchWithTimeout(`${PB_URL}/api/collections/posts/records?page=1&perPage=1&sort=-created&fields=id,created&filter=${encodeURIComponent('group_url != ""')}`, 8000),
+      ]);
+      const [dTot, dToday, dLatest] = await Promise.all([rTot.json(), rToday.json(), rLatest.json()]);
+      set("kpi-total-saved", dTot.totalItems ?? "-");
+      set("kpi-saved-today", dToday.totalItems ?? "-");
+      const latestTs = dLatest.items?.[0]?.created || "";
       set("live-pb-id", latestTs ? new Date(latestTs).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-");
       if (badge && badge.textContent === "LOADING") badge.textContent = "POCKETBASE LIVE";
     } catch {
@@ -538,16 +518,20 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     }
 
     const allItems: any[] = [...(d1.items || [])];
-    const concurrency = 4;
+    const concurrency = 2;
     for (let p = 2; p <= totalPages; p += concurrency) {
       const batch = [];
       for (let k = p; k < p + concurrency && k <= totalPages; k++) {
         const u = `${PB_URL}/api/collections/posts/records?page=${k}&perPage=500&sort=-created&skipTotal=1&filter=${encodeURIComponent(filterStr)}&fields=id,group_name,group_url,created`;
-        batch.push(fetchWithTimeout(u, 12000).then((r) => r.json()));
+        batch.push(fetchWithTimeout(u, 20000).then((r) => r.json()));
       }
       if (statusEl) statusEl.textContent = `Fetching pages ${p}-${Math.min(p + concurrency - 1, totalPages)} of ${totalPages}...`;
-      const results = await Promise.all(batch);
-      for (const res of results) allItems.push(...(res.items || []));
+      const results = await Promise.allSettled(batch);
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value?.items) {
+          allItems.push(...res.value.items);
+        }
+      }
     }
 
     const map: Record<string, { city: string; total: number; today: number; yest: number; d7: number; d30: number; groups: string[] }> =
