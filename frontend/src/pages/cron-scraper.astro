@@ -36,19 +36,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       <span id="pb-login-err" class="text-rose-400"></span>
     </div>
 
-    <!-- Navigation Tabs -->
-    <div class="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-[#262938] text-xs font-medium" id="a3-tabs">
-      <button data-tab="overview" class="a3-tab px-3 py-2 rounded-lg bg-[#FF7629] text-white whitespace-nowrap">Overview</button>
-      <button data-tab="posts" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Posts / Dataset</button>
-      <button data-tab="groups" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Facebook Groups</button>
-      <button data-tab="batches" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Cron Batch History</button>
-      <button data-tab="failures" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Failed Groups</button>
-      <button data-tab="pending" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Pending Posts</button>
-      <button data-tab="logs" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Live Logs</button>
-      <button data-tab="auth" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Authentication</button>
-      <button data-tab="health" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Server Health</button>
-      <button data-tab="settings" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Settings</button>
-    </div>
+    <!-- Navigation moved to unified left sidebar in DashboardLayout -->
 
     <!-- Tab 1: Overview -->
     <section id="tab-overview" class="a3-panel space-y-5">
@@ -308,11 +296,15 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     btn.addEventListener("click", () => {
       currentTab = (btn as HTMLElement).dataset.tab || "overview";
       document.querySelectorAll(".a3-tab").forEach((b) => {
-        b.classList.remove("bg-[#FF7629]", "text-white");
-        b.classList.add("bg-[#1b1e2b]", "text-gray-300");
+        b.classList.remove("bg-[#FF7829]/15", "text-[#FF7829]", "font-medium");
+        b.classList.add("text-[#94A3B8]");
       });
-      btn.classList.add("bg-[#FF7629]", "text-white");
-      btn.classList.remove("bg-[#1b1e2b]", "text-gray-300");
+      btn.classList.add("bg-[#FF7829]/15", "text-[#FF7829]", "font-medium");
+      btn.classList.remove("text-[#94A3B8]");
+      const bc = document.getElementById("breadcrumb-section");
+      if (bc) bc.textContent = btn.textContent?.trim() || "Overview";
+      document.getElementById("app-sidebar")?.classList.add("-translate-x-full");
+      document.getElementById("sidebar-overlay")?.classList.add("hidden");
       document.querySelectorAll(".a3-panel").forEach((p) => p.classList.add("hidden"));
       document.getElementById(`tab-${currentTab}`)?.classList.remove("hidden");
       loadTab(currentTab);
