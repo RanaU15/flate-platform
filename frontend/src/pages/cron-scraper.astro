@@ -16,12 +16,24 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
         <p class="text-xs text-gray-400 mt-1">Real-time VPS monitoring, SQLite operational state, and PocketBase ingestion for 111 Facebook groups.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
+        <span id="pb-auth-badge" class="text-xs font-mono text-amber-400">Not Signed In</span>
+        <button id="pb-login-open-btn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">Sign In</button>
+        <button id="pb-logout-btn" class="hidden px-3 py-1.5 rounded-lg bg-[#252838] hover:bg-[#2f3346] text-gray-200 text-xs font-semibold transition">Sign Out</button>
         <button data-action="start" class="ctrl-btn px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Start</button>
         <button data-action="resume" class="ctrl-btn px-3 py-1.5 rounded-lg bg-[#FF7629] hover:bg-[#e66319] text-white text-xs font-semibold transition">Resume</button>
         <button data-action="pause" class="ctrl-btn px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition">Pause</button>
         <button data-action="stop" class="ctrl-btn px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Stop</button>
         <button id="refresh-all-btn" class="px-3 py-1.5 rounded-lg bg-[#252838] hover:bg-[#2f3346] text-gray-200 text-xs font-semibold transition">Refresh</button>
       </div>
+    </div>
+
+    <!-- PocketBase Viewer Login Bar -->
+    <div id="pb-login-box" class="hidden bg-[#1b1e2b] p-4 rounded-xl border border-blue-500/30 flex flex-wrap items-center gap-3 text-xs">
+      <span class="text-white font-semibold">PocketBase Viewer Login:</span>
+      <input id="pb-login-email" type="email" placeholder="Email" class="bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-1.5 text-white w-56" />
+      <input id="pb-login-pass" type="password" placeholder="Password" class="bg-[#12141c] border border-[#2d3143] rounded-lg px-3 py-1.5 text-white w-48" />
+      <button id="pb-login-submit" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold">Login</button>
+      <span id="pb-login-err" class="text-rose-400"></span>
     </div>
 
     <!-- Navigation Tabs -->
@@ -216,13 +228,67 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   async function fetchWithTimeout(url: string, ms = 6000, opts: RequestInit = {}) {
     const ctrl = new AbortController();
     const id = setTimeout(() => ctrl.abort(), ms);
+    const token = localStorage.getItem("pb_viewer_token") || "";
+    const headers: Record<string, string> = { ...(opts.headers as Record<string, string> || {}) };
+    if (token && url.startsWith(PB_URL)) headers["Authorization"] = `Bearer ${token}`;
     try {
-      const r = await fetch(url, { ...opts, signal: ctrl.signal });
+      const r = await fetch(url, { ...opts, headers, signal: ctrl.signal });
       return r;
     } finally {
       clearTimeout(id);
     }
   }
+
+  function updateAuthUi() {
+    const token = localStorage.getItem("pb_viewer_token") || "";
+    const email = localStorage.getItem("pb_viewer_email") || "";
+    const badge = document.getElementById("pb-auth-badge");
+    const openBtn = document.getElementById("pb-login-open-btn");
+    const outBtn = document.getElementById("pb-logout-btn");
+    const box = document.getElementById("pb-login-box");
+    if (token) {
+      if (badge) { badge.textContent = `Signed in: ${email}`; badge.className = "text-xs font-mono text-emerald-400"; }
+      openBtn?.classList.add("hidden");
+      outBtn?.classList.remove("hidden");
+      box?.classList.add("hidden");
+    } else {
+      if (badge) { badge.textContent = "Not Signed In"; badge.className = "text-xs font-mono text-amber-400"; }
+      openBtn?.classList.remove("hidden");
+      outBtn?.classList.add("hidden");
+    }
+  }
+
+  document.getElementById("pb-login-open-btn")?.addEventListener("click", () => {
+    document.getElementById("pb-login-box")?.classList.toggle("hidden");
+  });
+  document.getElementById("pb-logout-btn")?.addEventListener("click", () => {
+    localStorage.removeItem("pb_viewer_token");
+    localStorage.removeItem("pb_viewer_email");
+    updateAuthUi();
+    loadTab(currentTab);
+  });
+  document.getElementById("pb-login-submit")?.addEventListener("click", async () => {
+    const em = (document.getElementById("pb-login-email") as HTMLInputElement)?.value.trim() || "";
+    const pw = (document.getElementById("pb-login-pass") as HTMLInputElement)?.value || "";
+    const errEl = document.getElementById("pb-login-err");
+    if (errEl) errEl.textContent = "";
+    try {
+      const r = await fetch(`${PB_URL}/api/collections/users/auth-with-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identity: em, password: pw }),
+      });
+      const d = await r.json();
+      if (!r.ok || !d.token) throw new Error(d.message || `HTTP ${r.status}`);
+      localStorage.setItem("pb_viewer_token", d.token);
+      localStorage.setItem("pb_viewer_email", d.record?.email || em);
+      updateAuthUi();
+      loadTab(currentTab);
+    } catch (e: any) {
+      if (errEl) errEl.textContent = e?.message || "Login failed";
+    }
+  });
+  updateAuthUi();
 
   async function apiGet(path: string) {
     const r = await fetchWithTimeout(`${API}${path}`, 5000);
