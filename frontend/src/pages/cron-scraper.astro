@@ -827,14 +827,17 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       for (const rec of items) {
         const lines = String(rec.message || "").split(/\r?\n/).filter(Boolean);
         for (const ln of lines) {
-          const cls = (ln.includes("[SAVED]") || ln.includes("AUTH_SESSION_VALID"))
+          const istLn = ln.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/, (ts) => {
+            try { return new Date(ts).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }); } catch { return ts; }
+          });
+          const cls = (istLn.includes("[SAVED]") || istLn.includes("AUTH_SESSION_VALID"))
             ? "text-emerald-400"
-            : (ln.includes("[PB ERR]") || ln.includes("[GROUP ERR]") || ln.includes("Error"))
+            : (istLn.includes("[PB ERR]") || istLn.includes("[GROUP ERR]") || istLn.includes("Error"))
               ? "text-rose-400"
-              : (ln.includes("WARN") || ln.includes("TIMEOUT"))
+              : (istLn.includes("WARN") || istLn.includes("TIMEOUT"))
                 ? "text-amber-400"
                 : "text-gray-300";
-          renderedLines.push(`<div class="${cls}">${ln}</div>`);
+          renderedLines.push(`<div class="${cls}">${istLn}</div>`);
         }
       }
       box.innerHTML = renderedLines.slice(-400).join("") || `<div class="text-amber-400 p-2">No logs visible (sign in to PocketBase to view private flate_cron_logs).</div>`;

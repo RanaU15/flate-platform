@@ -375,7 +375,12 @@ def run_once(limit_groups=0):
         conn.commit()
         return 0
     finally:
-        fb_scraper.kill_driver(driver)
+        if driver is not None:
+            try:
+                fb_scraper.kill_driver(driver)
+            except Exception:
+                pass
+            driver = None
 
 
 if __name__ == "__main__":
