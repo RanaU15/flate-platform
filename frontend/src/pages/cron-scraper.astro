@@ -335,37 +335,37 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       if (badge && badge.textContent === "LOADING") badge.textContent = "PB ERROR";
     }
 
-    // 2. Load VPS operational status independently (non-blocking)
+    // 2. Load Actor 3 worker status from PocketBase flate_cron_worker_status (no VPS API needed)
     try {
-      const [d, s] = await Promise.all([apiGet("/api/cron/dashboard"), apiGet("/api/cron/status")]);
-      if (badge) badge.textContent = d.status || "RUNNING";
-      set("kpi-batch-saved", d.kpis.savedCurrentBatch);
-      set("kpi-pending", d.kpis.pendingPosts);
-      set("kpi-progress", `${d.kpis.completedGroups} / ${d.kpis.totalConfiguredGroups}`);
-      set("kpi-success-rate", `${d.kpis.successRate}%`);
-      set("kpi-batches", d.kpis.completedBatches);
-      set("kpi-avg-dur", `${d.kpis.avgGroupDurationSec}s`);
-      set("kpi-dup", d.kpis.dupCurrentBatch);
-      set("kpi-failed", d.kpis.failedGroups);
-      set("live-systemd", `${s.systemd?.active} (${s.systemd?.enabled})`);
-      set("live-batch", s.latestBatch ? `#${s.latestBatch.id} (${s.latestBatch.status})` : "-");
-      set("live-group", s.heartbeat?.current_group_name || s.heartbeat?.current_group_id || "-");
-      set("live-hb", s.heartbeat?.updated_at ? new Date(s.heartbeat.updated_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-");
-      document.querySelectorAll(".ctrl-btn").forEach((b) => ((b as HTMLButtonElement).disabled = false));
+      const rWs = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_worker_status/records?perPage=1`, 8000);
+      const dWs = await rWs.json();
+      const ws = dWs.items?.[0];
+      if (ws) {
+        const hbAgeSec = ws.last_heartbeat ? (Date.now() - new Date(ws.last_heartbeat).getTime()) / 1000 : 9999;
+        const stale = hbAgeSec > 180;
+        const st = ws.service_status === "active" ? (stale ? "HEARTBEAT_STALE" : (ws.scraper_status || "RUNNING")) : "STOPPED";
+        if (badge) badge.textContent = st;
+        set("kpi-batch-saved", ws.current_batch_saved ?? "-");
+        set("kpi-pending", ws.pending_posts ?? "-");
+        set("kpi-progress", `${ws.completed_groups ?? 0} / ${ws.total_groups ?? 111}`);
+        set("kpi-dup", ws.current_batch_duplicates ?? 0);
+        set("kpi-failed", ws.current_batch_failed ?? 0);
+        set("live-systemd", `${ws.service_status || "unknown"} (sync: ${ws.last_sync_at ? new Date(ws.last_sync_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" }) : "-"})`);
+        set("live-batch", ws.current_batch_id ? `#${ws.current_batch_id} (${st})` : "-");
+        set("live-group", ws.current_group_name || ws.current_group_id || "-");
+        set("live-hb", ws.last_heartbeat ? new Date(ws.last_heartbeat).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-");
+        set("live-pb-id", ws.last_saved_post_id || "-");
+      } else {
+        if (badge) badge.textContent = "MONITORING_DISCONNECTED";
+      }
     } catch {
-      if (badge) badge.textContent = "PB LIVE (VPS OFFLINE)";
-      set("kpi-batch-saved", "VPS Offline");
-      set("kpi-pending", "VPS Offline");
-      set("kpi-success-rate", "VPS Offline");
-      set("live-systemd", "VPS API unavailable");
-      set("live-batch", "VPS API unavailable");
-      set("live-group", "VPS API unavailable");
-      set("live-hb", "VPS API unavailable");
-      document.querySelectorAll(".ctrl-btn").forEach((b) => {
-        (b as HTMLButtonElement).disabled = true;
-        (b as HTMLButtonElement).classList.add("opacity-50", "cursor-not-allowed");
-      });
+      if (badge) badge.textContent = "MONITORING_DISCONNECTED";
     }
+    document.querySelectorAll(".ctrl-btn").forEach((b) => {
+      (b as HTMLButtonElement).disabled = true;
+      (b as HTMLButtonElement).classList.add("opacity-50", "cursor-not-allowed");
+      (b as HTMLButtonElement).title = "Remote commands disabled until flate_cron_commands is enabled";
+    });
   }
 
   async function loadPosts() {
@@ -734,45 +734,48 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   }
 
   async function loadGroups() {
-    const d = await apiGet("/api/cron/groups");
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_group_runs/records?page=1&perPage=150&sort=-completed_at`, 10000);
+    const d = await r.json();
     const tb = document.getElementById("groups-tbody");
     if (tb) {
-      tb.innerHTML = d.groups.map((g: any) => `
+      tb.innerHTML = (d.items || []).map((g: any) => `
         <tr class="hover:bg-[#222536]">
-          <td class="p-3">${g.group_name}</td>
-          <td class="p-3">${g.city}</td>
-          <td class="p-3 font-mono">${g.last_status}</td>
-          <td class="p-3 font-mono text-emerald-400">${g.total_saved}</td>
-          <td class="p-3 font-mono">${g.last_new}</td>
-          <td class="p-3 font-mono">${g.last_dup}</td>
-          <td class="p-3 font-mono text-amber-400">${g.pending}</td>
-        </tr>`).join("");
+          <td class="p-3">${g.group_name || g.group_id}</td>
+          <td class="p-3">${g.city || "Unknown"}</td>
+          <td class="p-3 font-mono">${g.status}</td>
+          <td class="p-3 font-mono text-emerald-400">${g.new_posts ?? 0}</td>
+          <td class="p-3 font-mono">${g.new_posts ?? 0}</td>
+          <td class="p-3 font-mono">${g.duplicate_posts ?? 0}</td>
+          <td class="p-3 font-mono text-amber-400">${g.pending_posts ?? 0}</td>
+        </tr>`).join("") || `<tr><td colspan="7" class="p-4 text-center text-gray-500">No group runs synced yet</td></tr>`;
     }
   }
 
   async function loadBatches() {
-    const d = await apiGet("/api/cron/batches");
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_batches/records?page=1&perPage=50&sort=-batch_id`, 10000);
+    const d = await r.json();
     const tb = document.getElementById("batches-tbody");
     if (tb) {
-      tb.innerHTML = d.items.map((b: any) => `
+      tb.innerHTML = (d.items || []).map((b: any) => `
         <tr class="hover:bg-[#222536]">
-          <td class="p-3 font-mono">#${b.id}</td>
+          <td class="p-3 font-mono">#${b.batch_id}</td>
           <td class="p-3 font-mono">${b.status}</td>
-          <td class="p-3 font-mono">${b.completed_groups} / ${b.total_groups}</td>
-          <td class="p-3 font-mono text-emerald-400">${b.new_posts}</td>
-          <td class="p-3 font-mono text-amber-400">${b.dup_posts}</td>
-          <td class="p-3 font-mono">${b.started_at || "-"}</td>
-          <td class="p-3 font-mono">${b.completed_at || "-"}</td>
-        </tr>`).join("");
+          <td class="p-3 font-mono">${b.completed_groups ?? 0} / ${b.total_groups ?? 111}</td>
+          <td class="p-3 font-mono text-emerald-400">${b.new_posts ?? 0}</td>
+          <td class="p-3 font-mono text-amber-400">${b.duplicate_posts ?? 0}</td>
+          <td class="p-3 font-mono">${b.started_at ? new Date(b.started_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-"}</td>
+          <td class="p-3 font-mono">${b.completed_at ? new Date(b.completed_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-"}</td>
+        </tr>`).join("") || `<tr><td colspan="7" class="p-4 text-center text-gray-500">No batches synced yet</td></tr>`;
     }
   }
 
   async function loadFailures() {
-    const d = await apiGet("/api/cron/failures");
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_group_runs/records?page=1&perPage=100&sort=-completed_at&filter=${encodeURIComponent('status="failed" || status="error" || failed_posts>0')}`, 10000);
+    const d = await r.json();
     const tb = document.getElementById("failures-tbody");
     if (tb) {
-      tb.innerHTML = d.items.map((f: any) => `
-        <tr><td class="p-3 font-mono">#${f.batch_id}</td><td class="p-3">${f.group_name || f.group_id}</td><td class="p-3 text-rose-400">${f.status}</td><td class="p-3 font-mono">${f.error_message || "-"}</td><td class="p-3 font-mono">${f.finished_at || "-"}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No failures recorded</td></tr>`;
+      tb.innerHTML = (d.items || []).map((f: any) => `
+        <tr><td class="p-3 font-mono">#${f.batch_id}</td><td class="p-3">${f.group_name || f.group_id}</td><td class="p-3 text-rose-400">${f.status}</td><td class="p-3 font-mono">${f.error_message || "-"}</td><td class="p-3 font-mono">${f.completed_at ? new Date(f.completed_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-"}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No failures recorded</td></tr>`;
     }
   }
 
