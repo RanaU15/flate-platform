@@ -201,29 +201,67 @@ def sync_batches_and_groups(s, gmap):
         upsert(s, "flate_cron_group_runs", f'execution_id="{eid}"', payload)
 
 
+LOG_CURSOR_FILE = os.environ.get("MONITOR_LOG_CURSOR", "/opt/flate-platform/data/monitor_log_cursor.txt")
+
+
 def sync_logs(s):
-    out = subprocess.run(["journalctl", "-u", "flate-cron-worker.service", "-n", "30", "--no-pager", "-o", "short-iso"], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        if not line.strip():
+    cmd = ["journalctl", "-u", "flate-cron-worker.service", "--no-pager", "-o", "short-iso", "--show-cursor"]
+    cursor = ""
+    if os.path.exists(LOG_CURSOR_FILE):
+        with open(LOG_CURSOR_FILE, "r", encoding="utf-8") as f:
+            cursor = f.read().strip()
+    if cursor:
+        cmd.extend(["--after-cursor", cursor])
+    else:
+        cmd.extend(["-n", "50"])
+
+    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+    lines = []
+    new_cursor = cursor
+    for raw in out.splitlines():
+        if raw.startswith("-- cursor: "):
+            new_cursor = raw.replace("-- cursor: ", "").strip()
             continue
-        clean = redact(line)
-        eid = hashlib.md5(clean.encode("utf-8", "replace")).hexdigest()[:20]
-        lvl = "SUCCESS" if ("[SAVED]" in clean or "AUTH_SESSION_VALID" in clean) else ("ERROR" if ("[PB ERR]" in clean or "[GROUP ERR]" in clean or "Error" in clean) else "INFO")
-        ev_type = "SAVED" if "[SAVED]" in clean else ("GROUP_ERROR" if "[GROUP ERR]" in clean else ("AUTH" if "[AUTH]" in clean else ("BATCH" if "[BATCH" in clean else "WORKER_LOG")))
-        m_bat = re.search(r"\[BATCH #(\d+)\]", clean)
-        m_grp = re.search(r"(?:\[SAVED\]|\[GROUP ERR [^\]]+\])\s+([^\s:]+)", clean)
-        payload = {
-            "event_id": eid,
-            "worker_id": WORKER_ID,
-            "batch_id": int(m_bat.group(1)) if m_bat else 0,
-            "group_id": m_grp.group(1) if m_grp else "Unassigned",
-            "group_name": m_grp.group(1) if m_grp else "Unassigned",
-            "log_level": lvl,
-            "event_type": ev_type,
-            "message": clean[:500],
-            "timestamp": clean.split()[0] if clean else "",
-        }
-        upsert(s, "flate_cron_logs", f'event_id="{eid}"', payload)
+        if raw.strip():
+            lines.append(redact(raw))
+
+    if not lines:
+        return
+
+    # Chunk up to 50 lines (max 15000 chars) per PocketBase record
+    chunk, chunk_chars = [], 0
+    for ln in lines:
+        if len(chunk) >= 50 or (chunk_chars + len(ln) > 15000 and chunk):
+            _flush_log_chunk(s, chunk)
+            chunk, chunk_chars = [], 0
+        chunk.append(ln)
+        chunk_chars += len(ln) + 1
+    if chunk:
+        _flush_log_chunk(s, chunk)
+
+    if new_cursor and new_cursor != cursor:
+        with open(LOG_CURSOR_FILE, "w", encoding="utf-8") as f:
+            f.write(new_cursor)
+
+
+def _flush_log_chunk(s, chunk):
+    body = "\n".join(chunk)
+    eid = "chk_" + hashlib.md5(body.encode("utf-8", "replace")).hexdigest()[:16]
+    m_bat = re.search(r"\[BATCH #(\d+)\]", body)
+    lvl = "ERROR" if ("[PB ERR]" in body or "[GROUP ERR]" in body or "Error" in body) else ("SUCCESS" if "[SAVED]" in body else "INFO")
+    ts = chunk[-1].split()[0] if chunk[-1] else datetime.now(timezone.utc).isoformat()
+    payload = {
+        "event_id": eid,
+        "worker_id": WORKER_ID,
+        "batch_id": int(m_bat.group(1)) if m_bat else 0,
+        "group_id": "chunk",
+        "group_name": f"{len(chunk)} lines",
+        "log_level": lvl,
+        "event_type": "LOG_CHUNK",
+        "message": body,
+        "timestamp": ts,
+    }
+    upsert(s, "flate_cron_logs", f'event_id="{eid}"', payload)
 
 
 def main():

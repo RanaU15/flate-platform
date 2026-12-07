@@ -757,10 +757,21 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     const d = await r.json();
     if (box) {
       const items = (d.items || []).reverse();
-      box.innerHTML = items.map((e: any) => {
-        const cls = e.log_level === "SUCCESS" ? "text-emerald-400" : e.log_level === "ERROR" ? "text-rose-400" : e.log_level === "WARNING" ? "text-amber-400" : "text-gray-300";
-        return `<div class="${cls}">${e.message}</div>`;
-      }).join("") || `<div class="text-amber-400 p-2">No logs visible (sign in to PocketBase to view private flate_cron_logs).</div>`;
+      const renderedLines: string[] = [];
+      for (const rec of items) {
+        const lines = String(rec.message || "").split(/\r?\n/).filter(Boolean);
+        for (const ln of lines) {
+          const cls = (ln.includes("[SAVED]") || ln.includes("AUTH_SESSION_VALID"))
+            ? "text-emerald-400"
+            : (ln.includes("[PB ERR]") || ln.includes("[GROUP ERR]") || ln.includes("Error"))
+              ? "text-rose-400"
+              : (ln.includes("WARN") || ln.includes("TIMEOUT"))
+                ? "text-amber-400"
+                : "text-gray-300";
+          renderedLines.push(`<div class="${cls}">${ln}</div>`);
+        }
+      }
+      box.innerHTML = renderedLines.slice(-400).join("") || `<div class="text-amber-400 p-2">No logs visible (sign in to PocketBase to view private flate_cron_logs).</div>`;
       box.scrollTop = box.scrollHeight;
     }
   }
