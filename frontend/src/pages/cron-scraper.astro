@@ -385,7 +385,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
         <tr class="hover:bg-[#222536]">
           <td class="p-3 font-mono">${(postsPage - 1) * 25 + idx + 1}</td>
           <td class="p-3">${p.group_name || p.group_id || "-"}</td>
-          <td class="p-3">${p.city_name || "Unknown"}</td>
+          <td class="p-3">${detectCity(p)}</td>
           <td class="p-3">${p.author || "-"}</td>
           <td class="p-3 max-w-xs truncate">${(p.body || "").slice(0, 140)}</td>
           <td class="p-3 font-mono text-emerald-400">${p.id}</td>
@@ -780,41 +780,72 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   }
 
   async function loadPending() {
-    const d = await apiGet("/api/cron/pending");
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_pending_stats/records?perPage=10`, 10000);
+    const d = await r.json();
     const tb = document.getElementById("pending-tbody");
     if (tb) {
-      tb.innerHTML = d.items.map((p: any) => `
-        <tr><td class="p-3">${p.group_id}</td><td class="p-3 font-mono text-amber-400">${p.status}</td><td class="p-3 font-mono">${p.attempts}</td><td class="p-3 font-mono">${p.last_error || "-"}</td><td class="p-3 font-mono">${p.updated_at}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No pending posts</td></tr>`;
+      tb.innerHTML = (d.items || []).map((p: any) => `
+        <tr><td class="p-3 font-mono">Batch #${p.batch_id || "-"} (${p.worker_id})</td><td class="p-3 font-mono text-amber-400">pending: ${p.pending_count ?? 0} | failed: ${p.failed_count ?? 0}</td><td class="p-3 font-mono">${p.retry_count ?? 0}</td><td class="p-3 font-mono">${p.last_error || "-"}</td><td class="p-3 font-mono">${p.updated_at ? new Date(p.updated_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "-"}</td></tr>`).join("") || `<tr><td colspan="5" class="p-4 text-center text-gray-500">No pending posts</td></tr>`;
     }
   }
 
   async function loadLogs() {
-    const d = await apiGet("/api/cron/logs?lines=120");
     const box = document.getElementById("logs-box");
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_logs/records?page=1&perPage=100&sort=-timestamp`, 10000);
+    if (r.status === 401 || r.status === 403) {
+      if (box) box.innerHTML = `<div class="text-amber-400 p-2">Authentication required to view internal VPS logs.</div>`;
+      return;
+    }
+    const d = await r.json();
     if (box) {
-      box.innerHTML = d.entries.map((e: any) => {
-        const cls = e.level === "SUCCESS" ? "text-emerald-400" : e.level === "ERROR" ? "text-rose-400" : e.level === "WARNING" ? "text-amber-400" : "text-gray-300";
-        return `<div class="${cls}">${e.line}</div>`;
-      }).join("");
+      const items = (d.items || []).reverse();
+      box.innerHTML = items.map((e: any) => {
+        const cls = e.log_level === "SUCCESS" ? "text-emerald-400" : e.log_level === "ERROR" ? "text-rose-400" : e.log_level === "WARNING" ? "text-amber-400" : "text-gray-300";
+        return `<div class="${cls}">${e.message}</div>`;
+      }).join("") || `<div class="text-gray-500 p-2">No logs synchronized yet.</div>`;
       box.scrollTop = box.scrollHeight;
     }
   }
 
   async function loadAuth() {
-    const d = await apiGet("/api/cron/auth/status");
     const el = document.getElementById("auth-info");
-    if (el) el.innerHTML = `Status: <span class="text-emerald-400">${d.auth_status}</span> | Profile Exists: ${d.profile_exists} | Last Checked: ${d.last_checked || "-"}`;
+    const r = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_auth_status/records?perPage=1`, 10000);
+    if (r.status === 401 || r.status === 403) {
+      if (el) el.innerHTML = `<span class="text-amber-400">Authentication required to view Facebook session status.</span>`;
+      return;
+    }
+    const d = await r.json();
+    const a = d.items?.[0];
+    if (el) {
+      el.innerHTML = a
+        ? `Status: <span class="text-emerald-400">${a.authentication_status}</span> | Session Valid: ${a.session_valid} | Last Checked: ${a.last_session_check || "-"}`
+        : `<span class="text-gray-500">No auth status synchronized yet.</span>`;
+    }
   }
 
   async function loadHealth() {
-    const [h, pb] = await Promise.all([apiGet("/api/cron/server-health"), apiGet("/api/cron/pocketbase/status")]);
     const hel = document.getElementById("health-info");
-    if (hel) hel.innerHTML = `<div>RAM: ${h.ram.usedMb}/${h.ram.totalMb} MB (Avail ${h.ram.availableMb} MB)</div><div>Swap: ${h.swap.usedMb}/${h.swap.totalMb} MB</div><div>Disk: ${h.disk.used}/${h.disk.size} (${h.disk.usePct})</div><div>Chromium Procs: ${h.chromiumProcesses} | Worker PID: ${h.workerPid || "-"}</div>`;
     const pbel = document.getElementById("pb-info");
-    if (pbel) pbel.innerHTML = `<div>URL: ${pb.url}</div><div>API Health: ${pb.healthOk ? "OK" : "DOWN"}</div><div>Total Saved: ${pb.totalSaved} | Pending: ${pb.pendingCount}</div><div>Last Saved ID: ${pb.lastSavedId || "-"}</div>`;
+    const rH = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_server_health/records?perPage=1`, 10000);
+    if (rH.status === 401 || rH.status === 403) {
+      if (hel) hel.innerHTML = `<div class="text-amber-400">Authentication required to view VPS server health.</div>`;
+    } else {
+      const h = (await rH.json()).items?.[0];
+      if (hel) {
+        hel.innerHTML = h
+          ? `<div>RAM: ${h.ram_used_mb}/${h.ram_total_mb} MB (Avail ${h.ram_available_mb} MB, ${h.ram_percent}%)</div><div>Swap: ${h.swap_used_mb}/${h.swap_total_mb} MB</div><div>Disk: ${h.disk_used_gb}/${h.disk_total_gb} GB (${h.disk_percent}%)</div><div>Chromium Procs: ${h.chrome_process_count} | Worker Procs: ${h.active_worker_count}</div>`
+          : `<div class="text-gray-500">No server health synchronized yet.</div>`;
+      }
+    }
+    const rWs = await fetchWithTimeout(`${PB_URL}/api/collections/flate_cron_worker_status/records?perPage=1`, 10000);
+    const ws = (await rWs.json()).items?.[0];
+    if (pbel) {
+      pbel.innerHTML = `<div>URL: ${PB_URL}</div><div>Service: ${ws?.service_status || "-"}</div><div>Total Saved: ${ws?.total_saved ?? "-"} | Pending: ${ws?.pending_posts ?? "-"}</div><div>Last Saved ID: ${ws?.last_saved_post_id || "-"}</div>`;
+    }
   }
 
   async function loadTab(tab: string) {
+    document.querySelectorAll(".vps-unavail").forEach((el) => el.remove());
     try {
       if (tab === "overview") await loadOverview();
       else if (tab === "posts") await loadPosts();
@@ -826,12 +857,12 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       else if (tab === "logs") await loadLogs();
       else if (tab === "auth") await loadAuth();
       else if (tab === "health") await loadHealth();
-    } catch {
+    } catch (e: any) {
       const panel = document.getElementById(`tab-${tab}`);
-      if (panel && !panel.querySelector(".vps-unavail")) {
+      if (panel) {
         const msg = document.createElement("div");
-        msg.className = "vps-unavail p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs";
-        msg.textContent = "Server API connection unavailable. Posts/Dataset and City Analytics remain available via PocketBase.";
+        msg.className = "vps-unavail p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs";
+        msg.textContent = `PocketBase load error: ${e?.message || "Connection failed"}`;
         panel.prepend(msg);
       }
     }
