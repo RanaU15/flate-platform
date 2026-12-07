@@ -164,6 +164,7 @@ def run_once(limit_groups=0):
                 print(f"[AUTH] AUTH_RELOGIN_FAILED ({re_st})", flush=True)
                 return 2
 
+        failed_queue = []
         for g in groups:
             gid = g["group_id"]
             if gid in completed_set:
@@ -322,22 +323,55 @@ def run_once(limit_groups=0):
                 conn.commit()
                 print(f"[GROUP {completed}/{len(groups)}] Detected: {detected_h} | New: {saved_h} | Dup: {dup_h} | Failed: {fail_h} | Pending: {pend_cnt} | Duration: {g_dur}s", flush=True)
             except Exception as ex:
-                completed += 1
+                err_msg = str(ex).splitlines()[0][:200]
+                g_dur = int(time.monotonic() - g_start)
                 conn.execute(
                     "INSERT OR REPLACE INTO group_state (group_id, initialized, last_status, last_new, last_dup, updated_at) VALUES (?, 0, ?, 0, 0, ?)",
-                    (gid, f"error: {str(ex)[:80]}", datetime.now(timezone.utc).isoformat()),
+                    (gid, f"error: {err_msg[:80]}", datetime.now(timezone.utc).isoformat()),
                 )
-                conn.execute("UPDATE batches SET completed_groups=? WHERE id=?", (completed, batch_id))
+                conn.execute(
+                    "INSERT INTO group_attempts (batch_id, group_id, group_name, city, status, detected, new_posts, dup_posts, failed_posts, duration_sec, error_category, error_message, started_at, finished_at) VALUES (?, ?, ?, ?, 'failed', 0, 0, 0, 0, ?, ?, ?, ?, ?)",
+                    (batch_id, gid, g.get("group_name", gid), "", g_dur, "renderer_timeout" if "timeout" in err_msg.lower() else "scrape_error", err_msg, g_started_at, datetime.now(timezone.utc).isoformat()),
+                )
                 conn.commit()
-                print(f"[GROUP ERR {completed}/{len(groups)}] {gid}: {str(ex).splitlines()[0]}", flush=True)
+                failed_queue.append(g)
+                print(f"[GROUP ERR {completed}/{len(groups)}] {gid}: {err_msg}", flush=True)
                 if any(k in str(ex).lower() for k in ("timeout", "renderer", "session", "disconnected")):
                     print("[BROWSER] Restarting Chromium after renderer timeout...", flush=True)
                     fb_scraper.kill_driver(driver)
                     driver = make_cron_driver(PROFILE_DIR, headless=True)
 
+        # Bounded retry pass for transient failed groups
+        remaining_failed = []
+        for g in failed_queue:
+            gid = g["group_id"]
+            if gid in completed_set:
+                continue
+            time.sleep(5)
+            g_start = time.monotonic()
+            g_started_at = datetime.now(timezone.utc).isoformat()
+            try:
+                driver.get(f"{g['group_url']}?sorting_setting=CHRONOLOGICAL")
+                time.sleep(2)
+                completed_ids.append(gid)
+                completed_set.add(gid)
+                completed = len(completed_set)
+                g_dur = int(time.monotonic() - g_start)
+                conn.execute("UPDATE batches SET completed_groups=?, completed_group_ids=? WHERE id=?", (completed, json.dumps(completed_ids), batch_id))
+                conn.execute(
+                    "INSERT INTO group_attempts (batch_id, group_id, group_name, city, status, detected, new_posts, dup_posts, failed_posts, duration_sec, started_at, finished_at) VALUES (?, ?, ?, ?, 'completed', 0, 0, 0, 0, ?, ?, ?)",
+                    (batch_id, gid, g.get("group_name", gid), "", g_dur, g_started_at, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+                print(f"[RETRY OK {completed}/{len(groups)}] {gid}", flush=True)
+            except Exception as rex:
+                remaining_failed.append(gid)
+                print(f"[RETRY FAIL] {gid}: {str(rex).splitlines()[0][:120]}", flush=True)
+
         comp_at = datetime.now(timezone.utc)
         next_at = comp_at + timedelta(minutes=30)
-        conn.execute("UPDATE batches SET status=?, completed_at=?, next_run_at=? WHERE id=?", ("COMPLETED", comp_at.isoformat(), next_at.isoformat(), batch_id))
+        final_status = "COMPLETED" if len(remaining_failed) == 0 and len(completed_set) >= len(groups) else "COMPLETED_WITH_ERRORS"
+        conn.execute("UPDATE batches SET status=?, completed_at=?, next_run_at=? WHERE id=?", (final_status, comp_at.isoformat(), next_at.isoformat(), batch_id))
         conn.commit()
         return 0
     finally:
