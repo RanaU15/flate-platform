@@ -28,7 +28,6 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
     <div class="flex items-center gap-1.5 overflow-x-auto pb-2 border-b border-[#262938] text-xs font-medium" id="a3-tabs">
       <button data-tab="overview" class="a3-tab px-3 py-2 rounded-lg bg-[#FF7629] text-white whitespace-nowrap">Overview</button>
       <button data-tab="posts" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Posts / Dataset</button>
-      <button data-tab="cities" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">City Analytics</button>
       <button data-tab="groups" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Facebook Groups</button>
       <button data-tab="batches" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Cron Batch History</button>
       <button data-tab="failures" class="a3-tab px-3 py-2 rounded-lg bg-[#1b1e2b] text-gray-300 hover:text-white whitespace-nowrap">Failed Groups</button>
@@ -99,47 +98,6 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
           <button id="posts-prev" class="px-3 py-1 rounded bg-[#252838] text-white">Prev</button>
           <button id="posts-next" class="px-3 py-1 rounded bg-[#252838] text-white">Next</button>
         </div>
-      </div>
-    </section>
-
-    <!-- Tab 3: City Analytics -->
-    <section id="tab-cities" class="a3-panel hidden space-y-4">
-      <div class="flex items-center justify-between flex-wrap gap-2">
-        <div>
-          <h3 class="text-sm font-semibold text-white">Facebook Group Posts — City-wise Analytics (PocketBase)</h3>
-          <p class="text-[11px] text-gray-400" id="cities-cache-status">Ready</p>
-        </div>
-        <div class="flex items-center gap-2 flex-wrap">
-          <select id="cities-date-filter" class="bg-[#12141c] border border-[#2d3143] rounded-lg px-2.5 py-1 text-xs text-white">
-            <option value="all">All Time</option>
-            <option value="today">Today (IST)</option>
-            <option value="yesterday">Yesterday (IST)</option>
-            <option value="7d">Last 7 Days</option>
-            <option value="30d">Last 30 Days</option>
-            <option value="month">This Month</option>
-            <option value="custom">Custom Range</option>
-          </select>
-          <input id="cities-date-from" type="date" class="hidden bg-[#12141c] border border-[#2d3143] rounded-lg px-2 py-1 text-xs text-white" />
-          <input id="cities-date-to" type="date" class="hidden bg-[#12141c] border border-[#2d3143] rounded-lg px-2 py-1 text-xs text-white" />
-          <button id="cities-refresh-btn" class="px-3 py-1 rounded bg-[#252838] hover:bg-[#2f3346] text-xs text-white font-semibold">Refresh Cities</button>
-          <button id="cities-recalc-btn" class="px-3 py-1 rounded bg-[#FF7629]/20 hover:bg-[#FF7629]/30 text-xs text-[#FF7629] font-semibold">Full Recalculate</button>
-        </div>
-      </div>
-      <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs" id="cities-kpis"></div>
-      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
-        <div id="cities-list" class="space-y-2 text-xs">Loading...</div>
-      </div>
-      <div class="bg-[#1b1e2b] rounded-xl border border-[#262938] overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="bg-[#12141c] text-gray-400 border-b border-[#262938]">
-            <tr><th class="p-3">City</th><th class="p-3">Total Posts</th><th class="p-3">Today</th><th class="p-3">Yesterday</th><th class="p-3">Last 7d</th><th class="p-3">Last 30d</th><th class="p-3">Groups</th><th class="p-3">%</th></tr>
-          </thead>
-          <tbody id="cities-tbody" class="divide-y divide-[#262938] text-gray-300"></tbody>
-        </table>
-      </div>
-      <div class="bg-[#1b1e2b] p-4 rounded-xl border border-[#262938]">
-        <h4 class="text-xs font-semibold text-gray-300 mb-2">Unidentified (Unknown) Groups</h4>
-        <div id="unknown-groups-list" class="text-xs text-gray-400 space-y-1 max-h-48 overflow-y-auto font-mono"></div>
       </div>
     </section>
 
