@@ -843,6 +843,14 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
   document.getElementById("posts-next")?.addEventListener("click", () => { postsPage++; loadPosts(); });
 
   loadOverview();
-  setInterval(() => { if (currentTab === "overview") loadOverview(); }, 10000);
-  setInterval(() => { if (currentTab === "cities") loadCities(false); }, 45000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if (currentTab === "overview") loadOverview();
+    else if (currentTab === "logs") loadLogs();
+    else if (currentTab === "batches") loadBatches();
+    else if (currentTab === "groups") loadGroups();
+    else if (currentTab === "failures") loadFailures();
+    else if (currentTab === "pending") loadPending();
+    else if (currentTab === "health") loadHealth();
+  }, 30000);
 </script>
