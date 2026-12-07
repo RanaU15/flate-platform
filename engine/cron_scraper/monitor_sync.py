@@ -209,7 +209,20 @@ def sync_logs(s):
         clean = redact(line)
         eid = hashlib.md5(clean.encode("utf-8", "replace")).hexdigest()[:20]
         lvl = "SUCCESS" if ("[SAVED]" in clean or "AUTH_SESSION_VALID" in clean) else ("ERROR" if ("[PB ERR]" in clean or "[GROUP ERR]" in clean or "Error" in clean) else "INFO")
-        payload = {"event_id": eid, "worker_id": WORKER_ID, "log_level": lvl, "event_type": "WORKER_LOG", "message": clean[:500], "timestamp": clean.split()[0] if clean else ""}
+        ev_type = "SAVED" if "[SAVED]" in clean else ("GROUP_ERROR" if "[GROUP ERR]" in clean else ("AUTH" if "[AUTH]" in clean else ("BATCH" if "[BATCH" in clean else "WORKER_LOG")))
+        m_bat = re.search(r"\[BATCH #(\d+)\]", clean)
+        m_grp = re.search(r"(?:\[SAVED\]|\[GROUP ERR [^\]]+\])\s+([^\s:]+)", clean)
+        payload = {
+            "event_id": eid,
+            "worker_id": WORKER_ID,
+            "batch_id": int(m_bat.group(1)) if m_bat else 0,
+            "group_id": m_grp.group(1) if m_grp else "Unassigned",
+            "group_name": m_grp.group(1) if m_grp else "Unassigned",
+            "log_level": lvl,
+            "event_type": ev_type,
+            "message": clean[:500],
+            "timestamp": clean.split()[0] if clean else "",
+        }
         upsert(s, "flate_cron_logs", f'event_id="{eid}"', payload)
 
 

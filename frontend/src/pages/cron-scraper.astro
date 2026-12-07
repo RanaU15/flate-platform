@@ -760,7 +760,7 @@ const cronApiUrl = import.meta.env.PUBLIC_CRON_API_URL || "http://127.0.0.1:4000
       box.innerHTML = items.map((e: any) => {
         const cls = e.log_level === "SUCCESS" ? "text-emerald-400" : e.log_level === "ERROR" ? "text-rose-400" : e.log_level === "WARNING" ? "text-amber-400" : "text-gray-300";
         return `<div class="${cls}">${e.message}</div>`;
-      }).join("") || `<div class="text-gray-500 p-2">No logs synchronized yet.</div>`;
+      }).join("") || `<div class="text-amber-400 p-2">No logs visible (sign in to PocketBase to view private flate_cron_logs).</div>`;
       box.scrollTop = box.scrollHeight;
     }
   }
